@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 # schema id prefix of JupyterGIS messages
 PREFIX = 'https://schema.jupytergis.org/events/'
+# schema id of the message that names the cell of an execute request
+NOTEBOOK = f'{PREFIX}notebook/v1'
 
 
 class SkipReason(StrEnum):
@@ -200,16 +202,25 @@ class Message(Detailed):
     def record(self) -> JupyterEvent | None:
         # ai: review docstring
         """
-        Record a JupyterGIS message as an event, or add a contents service save to a run of saves.
+        Handle the message by its schema, or skip it with a reason.
+
+        - A notebook message names the cell of a kernel execution.
+        - Any other JupyterGIS message is added to the log as an event.
+        - A contents service save joins a run of saves.
 
         Returns:
             The event added to the log. None if the message is skipped, and `skip_reason` then says
-            why. Also None if the message joined a run, which the session logs when the run closes.
+            why. Also None if the message joined a run, which the session logs when the run closes,
+            or if it named a cell.
 
         Raises:
             MessagePayloadValidationError:
                 The payload lacks a field.
         """
+        if self.schema == NOTEBOOK:
+            # the page's request names the cell of a kernel's execution
+            self.server.session.kernels.request(self.server, self)
+            return None
         if self.schema.startswith(PREFIX):
             event = self._record()
             return event
