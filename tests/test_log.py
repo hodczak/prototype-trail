@@ -119,7 +119,7 @@ def test_opening_and_watching_a_project_is_logged(
     assert stopped == 'Stopped watching'
 
 
-def test_a_failed_watchdog_consumer_is_logged(
+def test_a_failure_in_a_burst_is_logged_and_the_consumer_continues(
         tmp_path: Path,
         caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -134,8 +134,10 @@ def test_a_failed_watchdog_consumer_is_logged(
 
         session.consume = raise_error
         session.woken.set()
-        with pytest.raises(RuntimeError):
-            await session.consumer
+        async with asyncio.timeout(5):
+            while not caplog.records:
+                await asyncio.sleep(0.01)
+        assert session.is_active
         session.close()
 
     asyncio.run(run())
