@@ -65,27 +65,6 @@ def test_an_unknown_level_in_the_environment_is_reported(
     assert "'loud' is not a log level; using INFO" in capsys.readouterr().err
 
 
-def test_held_records_are_written_when_the_context_ends(
-        capsys: pytest.CaptureFixture[str],
-) -> None:
-    log.configure('INFO')
-    with log.held():
-        log.logger.error('during the full-screen view')
-        assert capsys.readouterr().err == ''
-    assert capsys.readouterr().err.count('during the full-screen view') == 1
-    log.logger.info('after it')
-    assert capsys.readouterr().err.count('after it') == 1
-
-
-def test_holding_does_not_add_the_handler_to_an_unconfigured_log(
-        capsys: pytest.CaptureFixture[str],
-) -> None:
-    with log.held():
-        log.logger.info('not written')
-    assert log.handler not in log.logger.handlers
-    assert capsys.readouterr().err == ''
-
-
 def test_a_stack_leaves_out_the_message_of_the_exception() -> None:
     token = 'x' * 8
     try:

@@ -4,9 +4,6 @@ import logging
 import os
 import sys
 import traceback
-from collections.abc import Iterator
-from contextlib import contextmanager
-from logging.handlers import MemoryHandler
 from typing import Final, TextIO
 
 from tornado.log import LogFormatter
@@ -74,34 +71,6 @@ def configure(
     logger.setLevel(level)
     if not is_known:
         logger.warning('%r is not a log level; using %s', requested, level)
-
-
-@contextmanager
-def held() -> Iterator[None]:
-    # ai: review docstring
-    """
-    Hold the records logged in the context and write them when it ends.
-
-    A record written during a full-screen view would interrupt it. Does nothing if `configure`
-    was not called.
-    """
-    if handler not in logger.handlers:
-        yield
-        return
-    memory = MemoryHandler(
-        capacity=10_000,
-        flushLevel=logging.CRITICAL + 1,
-        target=handler,
-    )
-    logger.removeHandler(handler)
-    logger.addHandler(memory)
-    try:
-        yield
-    finally:
-        logger.removeHandler(memory)
-        logger.addHandler(handler)
-        # writes the records it holds
-        memory.close()
 
 
 def stack(error: BaseException) -> str:
