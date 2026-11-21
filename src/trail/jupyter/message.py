@@ -13,10 +13,12 @@ from trail import fmt
 from trail.asset import Asset
 from trail.details import Detailed
 from trail.jupyter.event import JupyterEvent
+from trail.jupyter.notebook import ContentsServiceV1Event
 
 if TYPE_CHECKING:
     from trail.jupyter.server import Server
 
+# schema id prefix of JupyterGIS messages
 PREFIX = 'https://schema.jupytergis.org/events/'
 
 
@@ -39,6 +41,8 @@ class SkipReason(StrEnum):
     FILE_MISSING = 'file missing'
     # message repeats a delivery that was already recorded
     DUPLICATE_DELIVERY = 'duplicate delivery'
+    # contents service message is not a save of a tracked file
+    UNTRACKED_CONTENTS = 'untracked contents'
     # recording raised an error
     RECORD_ERROR = 'record error'
 
@@ -194,7 +198,26 @@ class Message(Detailed):
     def record(self) -> JupyterEvent | None:
         # ai: review docstring
         """
-        Add the message to the log as an event.
+        Record a JupyterGIS message as an event, or add a contents service save to a run of saves.
+
+        Returns:
+            The event added to the log. None if the message is skipped, and `skip_reason` then says
+            why. Also None if the message joined a run, which the session logs when the run closes.
+
+        Raises:
+            MessagePayloadValidationError:
+                The payload lacks a field.
+        """
+        if self.schema.startswith(PREFIX):
+            event = self._record()
+            return event
+        self.skip_reason = self._observe()
+        return None
+
+    def _record(self) -> JupyterEvent | None:
+        # ai: review docstring
+        """
+        Add a JupyterGIS message to the log as an event.
 
         Returns:
             The event, or None if the message is skipped. `skip_reason` then says why.
@@ -287,6 +310,73 @@ class Message(Detailed):
         self.asset = asset
         return None
 
+    def _observe(self) -> SkipReason | None:
+        # ai: review docstring
+        """
+        Add a contents service save of a tracked file to its run.
+
+        Returns:
+            Why the message is skipped, or None if it joined a run.
+
+        Raises:
+            MessagePayloadValidationError:
+                The message has no `path`.
+        """
+        document_path = self.data.get('path')
+        if document_path is None:
+            raise MessagePayloadValidationError('Expected a contents path')
+        path = self.server.local_path(document_path)
+        if path is None:
+            return SkipReason.OUTSIDE_ROOT
+        asset = self.server.session._trail.assets.get(path)
+        if (
+                self.data.get('action') != 'save'
+                or asset is None
+        ):
+            return SkipReason.UNTRACKED_CONTENTS
+        self.path = path
+        self._save(asset)
+        return None
+
+    def _save(self, asset: Asset) -> None:
+        # ai: review docstring
+        """
+        Add a save to the open run of a tracked file.
+
+        A gap longer than `run_gap` closes the open run and starts a new one.
+        """
+        session = self.server.session
+        at = self.timestamp.timestamp()
+        run = session.runs.get(asset.path)
+        if (
+                run is not None
+                and at - run.saves[-1] > session.run_gap
+        ):
+            session._close_run(asset.path)
+            run = None
+        if run is None:
+            event = ContentsServiceV1Event(
+                data=self.data,
+                server=self.server.info.url,
+                path=str(self.path),
+                timestamp=self.timestamp,
+                started=self.timestamp,
+                saves=0,
+            )
+            event.entry = asset
+            run = _Run(
+                event=event,
+                server=self.server,
+                saves=[],
+                messages=[],
+            )
+            session.runs[asset.path] = run
+        run.saves.append(at)
+        run.messages.append(self)
+        run.event.saves += 1
+        run.event.timestamp = self.timestamp
+        self.event = run.event
+
 
 class MessageQueue(deque[Message]):
     """The latest messages from one server's feed, oldest first. Drops the oldest when full."""
@@ -325,3 +415,18 @@ class DeliveryHistory:
         self.data[delivery] = None
         while len(self.data) > self.limit:
             self.data.popitem(last=False)
+
+
+@dataclass(slots=True, kw_only=True, eq=False)
+class _Run:
+    # ai: review docstring
+    """The saves of one tracked file, logged as one event when the run closes."""
+
+    # the event the run becomes
+    event: ContentsServiceV1Event
+    # the server that reported the saves
+    server: Server
+    # epoch seconds of each save
+    saves: list[float]
+    # the message of each save, skipped if the run is dropped
+    messages: list[Message]

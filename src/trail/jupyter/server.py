@@ -27,6 +27,7 @@ from trail.jupyter.message import (
     MessageQueue,
     SkipReason,
 )
+from trail.jupyter.notebook import ContentsServiceV1Event
 
 if TYPE_CHECKING:
     from tornado.websocket import WebSocketClientConnection
@@ -370,7 +371,8 @@ class Server(Detailed):
         Record one message from the feed as an event, or skip it, and count what happened.
 
         Keeps the message in `messages` and passes it to `Jupyter.on_message`, unless it is about
-        a file outside the project.
+        a file outside the project or untracked contents. A contents service save is counted as
+        recorded when its run closes.
 
         Args:
             text:
@@ -393,7 +395,10 @@ class Server(Detailed):
                 error,
             )
             return None
-        if not message.schema.startswith(PREFIX):
+        if (
+            not message.schema.startswith(PREFIX)
+            and message.schema != ContentsServiceV1Event.schema
+        ):
             if message.schema not in self.counts.unhandled_schema:
                 logger.debug('Ignoring messages from server #%d with %s', self.number, message.schema)
             self.counts.unhandled_schema[message.schema] += 1
@@ -418,6 +423,7 @@ class Server(Detailed):
             SkipReason.OUTSIDE_PROJECT,
             SkipReason.OUTSIDE_ROOT,
             SkipReason.UNSAVED,
+            SkipReason.UNTRACKED_CONTENTS,
         ):
             self.messages.append(message)
             self.session._parent.message(message)
