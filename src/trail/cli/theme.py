@@ -58,6 +58,7 @@ VERB_STYLES: Final[dict[str, str]] = {
     "activated": "class:event.created",
     "deactivated": "class:event.opened",
     "initialized": "class:event.ontrailed",
+    "recovered": "class:event.opened",
 }
 
 # the glyphs an emblem is drawn from. ⛰️ 🏔️ 🏕️ end in an invisible VS16. ZWJ sequences
