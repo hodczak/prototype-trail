@@ -13,10 +13,12 @@ from trail.event import OnTrailAssetEvent
 from trail.jupyter.event import JupyterEvent
 from trail.jupyter.layer import LayerEvent, LayerV1Event, SourceV1Event
 from trail.jupyter.message import DeliveryHistory, Message, MessageQueue
+from trail.jupyter.page import DocumentV1Event
 from trail.jupyter.server import Secret, Server, ServerInfo
 
 from .conftest import (
     MAP_SCHEMA,
+    document_event_json,
     layer_event_json,
     map_event_json,
     receive_and_record,
@@ -488,3 +490,29 @@ def test_untracked_file_inside_the_project_is_shown_untracked(
         asset.path.name
         for asset in trail.assets
     }
+
+
+def test_created_map_is_recorded_as_created(
+        trail: Trail,
+        server: Server,
+) -> None:
+    message = receive_and_record(server, document_event_json('created'))
+    event = message.event
+    assert isinstance(event, DocumentV1Event)
+    assert Renderer.verb(event) == 'created'
+    assert trail.events.select('verb=created').ids == [event.id]
+
+
+def test_created_map_is_discovered_by_the_preset(
+        trail: Trail,
+        server: Server,
+) -> None:
+    created = trail.dir.parent / 'untitled.jGIS'
+    created.write_text('{}', encoding='utf-8')
+    message = receive_and_record(server, document_event_json('created', 'untitled.jGIS'))
+    assert message.event is not None
+    asset: Asset = trail.assets[created]
+    assert message.event.entry is asset
+    added: OnTrailAssetEvent = trail.events.select('cls=OnTrailAssetEvent').select[-1]
+    assert added.rule == '*.jgis'
+    assert trail.events.ids.index(added.id) < trail.events.ids.index(message.event.id)
