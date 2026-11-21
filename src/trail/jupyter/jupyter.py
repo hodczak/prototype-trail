@@ -6,11 +6,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from trail import log
+from trail.jupyter.page import DocumentEvent
 from trail.jupyter.server import RuntimeFiles, Secret, ServerInfo, normalize_url
 from trail.jupyter.session import JupyterSession
 from trail.node import Node
 
 if TYPE_CHECKING:
+    from trail.event import Events
     from trail.jupyter.message import Message
     from trail.trail import Trail
 
@@ -126,6 +128,56 @@ class Jupyter(Node):
             )
             for project_dir in self._trail.dirs
         )
+        return out
+
+    def focus(
+            self,
+            *,
+            server: str,
+            frontend_id: str,
+    ) -> Events:
+        # ai: review docstring
+        """
+        Return the focus changes of one browser page, in the order the page sent them.
+
+        Args:
+            server:
+                Base URL of the server that reported the events.
+            frontend_id:
+                ID of the browser page.
+
+        Returns:
+            Events without a sequence number come last, ordered by time.
+
+        Raises:
+            ValueError:
+                `server` is not a valid HTTP(S) server URL.
+        """
+        url = normalize_url(server)
+        events = [
+            event
+            for event in self._trail.events
+            if isinstance(event, DocumentEvent)
+            and event.is_focus
+            and event.server == url
+            and event.frontend_id == frontend_id
+        ]
+
+        def order(event: DocumentEvent) -> tuple[bool, int, object]:
+            sequence = event.focus_seq
+            if type(sequence) is int:
+                out = (False, sequence, event.timestamp)
+            else:
+                out = (True, 0, event.timestamp)
+            return out
+
+        # page order can differ from arrival order across document streams
+        events.sort(key=order)
+        keys = [
+            event.id
+            for event in events
+        ]
+        out = self._trail.events.select.subset(keys)
         return out
 
     def notice(self, text: str) -> None:
