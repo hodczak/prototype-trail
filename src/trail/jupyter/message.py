@@ -23,7 +23,7 @@ PREFIX = 'https://schema.jupytergis.org/events/'
 
 
 class SkipReason(StrEnum):
-    """Why a message on the event feed was skipped."""
+    """Why a message was skipped, or a kernel connection was lost."""
 
     # message text is not a JSON object with a schema id
     INVALID_MESSAGE = 'invalid message'
@@ -45,6 +45,8 @@ class SkipReason(StrEnum):
     UNTRACKED_CONTENTS = 'untracked contents'
     # recording raised an error
     RECORD_ERROR = 'record error'
+    # kernel connection failed or dropped
+    KERNEL_CONNECTION = 'kernel connection'
 
 
 class MessageParseError(ValueError):

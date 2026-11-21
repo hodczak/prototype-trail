@@ -8,10 +8,12 @@ from pathlib import Path
 import pytest
 
 from trail import Trail
+from trail.jupyter import kernels as kernels_module
+from trail.jupyter.kernels import _Kernel
 from trail.jupyter.message import Message
 from trail.jupyter.server import RuntimeFiles, Server
 
-from .conftest import map_event_json, receive_and_record
+from .conftest import map_event_json, receive_and_record, wait_until
 
 TOKEN = 'secret-token'
 
@@ -129,3 +131,49 @@ def test_a_failed_search_for_servers_is_logged(
     assert record.name == 'trail.jupyter.session'
     assert str(record.exc_info[1]) == 'the search broke'
     assert not session
+
+
+@pytest.mark.parametrize(
+    ('error', 'level'),
+    [
+        (ConnectionRefusedError('refused'), logging.DEBUG),
+        (RuntimeError('private code'), logging.ERROR),
+    ],
+)
+def test_a_kernel_failure_is_an_error_unless_the_kernel_is_unreachable(
+        server: Server,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        error: Exception,
+        level: int,
+) -> None:
+    caplog.set_level(logging.DEBUG, 'trail.jupyter.kernels')
+
+    def kernel_records() -> list[logging.LogRecord]:
+        """The records logged about kernels so far."""
+        out = [
+            record
+            for record in caplog.records
+            if record.name == 'trail.jupyter.kernels'
+        ]
+        return out
+
+    async def raise_error(*args: object, **kwargs: object) -> None:
+        """Stand in for `websocket_connect` and fail."""
+        raise error
+
+    monkeypatch.setattr(kernels_module, 'websocket_connect', raise_error)
+
+    async def run() -> None:
+        kernels = server.session.kernels
+        kernel = _Kernel(server=server, id='kernel-1')
+        kernels.data[(server.info.url, kernel.id)] = kernel
+        kernels._connect(kernel)
+        await wait_until(lambda: bool(kernel_records()))
+        kernels.close()
+
+    asyncio.run(run())
+    first = kernel_records()[0]
+    assert first.levelno == level
+    assert 'kernel-1' in first.getMessage()
+    assert 'private code' not in caplog.text
