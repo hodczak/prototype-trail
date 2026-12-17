@@ -11,7 +11,7 @@ from tornado.websocket import WebSocketHandler
 
 from trail import Trail
 
-from .conftest import map_event_json, wait_until
+from .conftest import layer_event_json, wait_until
 
 
 @pytest.mark.parametrize('refused', [False, True])
@@ -38,7 +38,7 @@ def test_websocket_auth_delivery_reconnect_and_shutdown(
         def open(self) -> None:
             """Record the socket and send one map event."""
             sockets.append(self)
-            self.write_message(map_event_json())
+            self.write_message(layer_event_json())
 
     async def run() -> None:
         application = Application([(r'/base/api/events/subscribe', TokenCheckingEventFeed)])
@@ -67,9 +67,9 @@ def test_websocket_auth_delivery_reconnect_and_shutdown(
                     assert len(requests) == 2
                     sockets[-1].write_message('invalid json')
                     # a path of the wrong type raises an error that Trail does not expect
-                    text = map_event_json().replace('"map.jGIS"', '1')
+                    text = layer_event_json().replace('"map.jGIS"', '1')
                     sockets[-1].write_message(text)
-                    text = map_event_json()
+                    text = layer_event_json()
                     sockets[-1].write_message(text)
                     await wait_until(lambda: server.counts.recorded == 3)
                     assert server.counts.skipped['invalid message'] == 1
@@ -90,7 +90,7 @@ def test_websocket_auth_delivery_reconnect_and_shutdown(
             assert 'test-token' not in request.uri
         if not refused:
             reopened = Trail(trail.dir)
-            assert len(reopened.events.select('cls=JupyterEvent')) == 3
+            assert len(reopened.events.select('cls=LayerEvent')) == 3
             records = [
                 json.loads(line)
                 for line in reopened.events.jsonl.path.read_text().splitlines()

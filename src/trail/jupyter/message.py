@@ -214,18 +214,8 @@ class Message(Detailed):
         if skip_reason is not None:
             self.skip_reason = skip_reason
             return None
-        event_cls = JupyterEvent.registry.get(self.schema)
-        fields = dict(
-            data=self.data,
-            server=self.server.info.url,
-            path=str(self.path),
-            timestamp=self.timestamp,
-        )
-        if event_cls is None:
-            event = JupyterEvent(schema=self.schema, **fields)
-        else:
-            event = event_cls(**fields)
-        event.entry = self.asset
+        event_cls = JupyterEvent.registry.get(self.schema, JupyterEvent)
+        event = event_cls.from_message(self)
         # todo: add burst and save handling for non-focus events separately
         event.apply(self.server.session._trail)
         self.event = event
@@ -248,7 +238,7 @@ class Message(Detailed):
                 or PurePosixPath(payload.document_path).name == 'unsaved_project'
         ):
             return SkipReason.UNSAVED
-        path = self.server.locate(payload.document_path)
+        path = self.server.local_path(payload.document_path)
         if path is None:
             return SkipReason.OUTSIDE_ROOT
         self.path = path

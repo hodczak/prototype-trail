@@ -337,7 +337,7 @@ class Server(Detailed):
         out = urlunsplit((scheme, parts.netloc, parts.path + 'api/events/subscribe', '', ''))
         return out
 
-    def locate(self, document_path: str) -> Path | None:
+    def local_path(self, document_path: str) -> Path | None:
         # ai: review docstring
         """
         Return the absolute path of a file that the server names relative to its root.

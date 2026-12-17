@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from trail import Trail
+from trail.jupyter.layer import LayerV1Event
 from trail.jupyter.message import Message
 from trail.jupyter.server import Secret, Server, ServerInfo
 
@@ -36,9 +37,10 @@ def receive_and_record(
         server: Server,
         text: str,
         at: float | None = None,
-) -> Message | None:
-    """The message `server` makes from `text`, or None if it cannot handle the text."""
+) -> Message:
+    """The message `server` makes from `text`. Fails if it cannot handle the text."""
     message = server.handle_message_json(text, at=at)
+    assert message is not None
     return message
 
 
@@ -47,6 +49,49 @@ async def wait_until(predicate: Callable[[], bool]) -> None:
     async with asyncio.timeout(5):
         while not predicate():
             await asyncio.sleep(0.01)
+
+
+def layer_event_json(
+        verb: str = 'added',
+        path: str | None = 'map.jGIS',
+        subject: str = '42',
+        **extra: object,
+) -> str:
+    """A layer event's JSON. `layer_id`, `old`, `new` and `source` go in `object`."""
+    obj = {
+        'document_path': path,
+        'layer_id': extra.pop('layer_id', 'L1'),
+    }
+    for name in ('old', 'new', 'source'):
+        if name in extra:
+            obj[name] = extra.pop(name)
+    payload = dict(
+        schema_id=LayerV1Event.schema,
+        subject=subject,
+        verb=verb,
+        object=obj,
+        **extra,
+    )
+    out = json.dumps(payload)
+    return out
+
+
+def source_reference_dict(
+        resolved_path: str | None = 'data/crossings.geojson',
+        path: str | None = None,
+        **extra: object,
+) -> dict[str, object]:
+    """A source reference of a layer event. `path` defaults to `resolved_path`."""
+    if path is None:
+        path = resolved_path
+    out = dict(
+        id=extra.pop('id', 'S1'),
+        type=extra.pop('type', 'GeoJSONSource'),
+        path=path,
+        resolved_path=resolved_path,
+        **extra,
+    )
+    return out
 
 
 @pytest.fixture
