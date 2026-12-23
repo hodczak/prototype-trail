@@ -22,9 +22,11 @@ logger = logging.getLogger('trail')
 
 
 class StderrHandler(logging.StreamHandler):
+    # ai: review docstring
     """
-    Write records to the current `sys.stderr`. The console replaces `sys.stderr` while it runs,
-    to print above its command bar.
+    Writes records to the current `sys.stderr`.
+
+    The console replaces `sys.stderr` while it runs, to print above its command bar.
     """
 
     def __init__(self) -> None:
@@ -45,15 +47,18 @@ def configure(
         level: str | None = None,
         default: str = 'INFO',
 ) -> None:
+    # ai: review docstring
     """
-    Write Trail's log to the terminal. Only the `trail` command calls this. A script or a
-    notebook that imports Trail configures logging itself, e.g. with `logging.basicConfig`.
-    Calling this again only changes the level.
+    Write Trail's log to the terminal.
 
-    level:
-        Lowest level to write. If None, it is read from `TRAIL_LOG_LEVEL`.
-    default:
-        Level to use if `TRAIL_LOG_LEVEL` is not set or is not a level.
+    Only the `trail` command calls this. A script or a notebook that imports Trail configures
+    logging itself, e.g. with `logging.basicConfig`. Calling this again only changes the level.
+
+    Args:
+        level:
+            The lowest level to write. If None, it is read from `TRAIL_LOG_LEVEL`.
+        default:
+            The level to use if `TRAIL_LOG_LEVEL` is not set or is not a level.
     """
     if level is None:
         level = os.environ.get(VARIABLE, default)
@@ -73,9 +78,12 @@ def configure(
 
 @contextmanager
 def held() -> Iterator[None]:
+    # ai: review docstring
     """
-    Hold the records logged in the context and write them when it ends. A record written during a
-    full-screen view would interrupt it. Does nothing if `configure` was not called.
+    Hold the records logged in the context and write them when it ends.
+
+    A record written during a full-screen view would interrupt it. Does nothing if `configure`
+    was not called.
     """
     if handler not in logger.handlers:
         yield
@@ -97,9 +105,12 @@ def held() -> Iterator[None]:
 
 
 def stack(error: BaseException) -> str:
+    # ai: review docstring
     """
-    The class of an exception and the calls that led to it, without the exception's message. Use
-    it where the message can hold a payload or a token.
+    Return the class of an exception and the calls that led to it.
+
+    The exception's message is left out. Use this where the message can hold a payload or a
+    token.
     """
     frames = traceback.format_tb(error.__traceback__)
     out = ''.join((f'{type(error).__name__}\n', *frames))

@@ -69,11 +69,13 @@ class MessagePayload:
 
     @classmethod
     def from_data(cls, data: dict[str, Any]) -> MessagePayload:
+        # ai: review docstring
         """
         Read the fields from the data of a message.
 
-        Raises MessagePayloadValidationError if the verb, the object or the object's document
-        path is missing.
+        Raises:
+            MessagePayloadValidationError:
+                The verb, the object or the object's document path is missing.
         """
         obj = data.get('object')
         if (
@@ -129,10 +131,23 @@ class Message(Detailed):
             number: int,
             at: float | None = None,
     ) -> Message:
+        # ai: review docstring
         """
-        Parse the text of one feed message. `at` is its arrival time in seconds since the epoch.
+        Parse the text of one feed message.
 
-        Raises MessageParseError if the text is not a JSON object with a schema ID.
+        Args:
+            server:
+                Server that sent the message.
+            text:
+                JSON text of the message.
+            number:
+                Position among all messages received from the server.
+            at:
+                Arrival time in seconds since the epoch. None means now.
+
+        Raises:
+            MessageParseError:
+                The text is not a JSON object with a schema ID.
         """
         try:
             data = json.loads(text)
@@ -177,11 +192,16 @@ class Message(Detailed):
                 yield name, value
 
     def record(self) -> JupyterEvent | None:
+        # ai: review docstring
         """
-        Add the message to the log as an event, and return the event.
+        Add the message to the log as an event.
 
-        Returns None if the message is skipped, and sets `skip_reason`. Raises
-        MessagePayloadValidationError if the payload lacks a field.
+        Returns:
+            The event, or None if the message is skipped. `skip_reason` then says why.
+
+        Raises:
+            MessagePayloadValidationError:
+                The payload lacks a field.
         """
         payload = MessagePayload.from_data(self.data)
         skip_reason = self._find_asset(payload)
@@ -214,10 +234,12 @@ class Message(Detailed):
         return event
 
     def _find_asset(self, payload: MessagePayload) -> SkipReason | None:
+        # ai: review docstring
         """
         Find the map file and its tracked asset, and set `path` and `asset`.
 
-        Returns why the message cannot be recorded, or None if it can.
+        Returns:
+            Why the message cannot be recorded, or None if it can.
         """
         trail = self.server.session._trail
         # an unsaved map belongs to no project, even if the server root is the home directory

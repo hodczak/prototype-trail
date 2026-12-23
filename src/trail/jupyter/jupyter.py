@@ -18,7 +18,10 @@ logger = logging.getLogger(__name__)
 
 
 class Jupyter(Node):
-    """Discover Jupyter servers and configure the session that listens to them."""
+    # ai: review docstring
+    """
+    Discovery of Jupyter servers and configuration of the session that listens to them.
+    """
 
     # called with status text, such as a server's state change
     on_notice: Callable[[str], None] | None = None
@@ -55,15 +58,22 @@ class Jupyter(Node):
             token: str,
             root: str | Path,
     ) -> None:
+        # ai: review docstring
         """
         Add a server that Trail cannot find itself, such as one in a container.
 
-        url:
-            Server's base URL, including any base path.
-        token:
-            Server's authentication token. Pass an empty string if no token is needed.
-        root:
-            Server's document root as seen by Trail. Trail resolves relative document paths
+        Args:
+            url:
+                Server's base URL, including any base path.
+            token:
+                Server's authentication token. Pass an empty string if no token is needed.
+            root:
+                Server's document root as seen by Trail. Trail resolves relative document paths
+                against it.
+
+        Raises:
+            ValueError:
+                `url` is not an HTTP(S) URL, or has credentials, a query or a fragment.
         """
         info = ServerInfo(url=url, token=Secret(token), root=Path(root))
         self.manual[info.url] = info
@@ -74,7 +84,14 @@ class Jupyter(Node):
         self.session.servers.refresh()
 
     def disconnect(self, url: str) -> None:
-        """Stop listening to a server."""
+        # ai: review docstring
+        """
+        Stop listening to a server.
+
+        Raises:
+            ValueError:
+                `url` is not a valid HTTP(S) server URL.
+        """
         url = normalize_url(url)
         self.disconnected.add(url)
         server = self.session.servers.data.get(url)

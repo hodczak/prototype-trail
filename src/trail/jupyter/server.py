@@ -60,12 +60,17 @@ State = Literal[
 
 
 def normalize_url(url: str) -> str:
+    # ai: review docstring
     """
     Return the URL that identifies a server, with a slash at the end of its path.
 
     The path is part of the identity because a JupyterHub runs several servers on one host.
     The slash makes `http://host/base` and `http://host/base/` the same server, and lets API
-    paths be appended to the URL. Raises ValueError if `url` is not a plain HTTP(S) URL.
+    paths be appended to the URL.
+
+    Raises:
+        ValueError:
+            `url` is not an HTTP(S) URL with a host, or has credentials, a query or a fragment.
     """
     parts = urlsplit(url)
     if (
@@ -119,7 +124,14 @@ class ServerInfo:
     is_password_protected: bool = False
 
     def __post_init__(self) -> None:
-        """Normalize the URL and resolve the runtime file's server root."""
+        # ai: review docstring
+        """
+        Normalize the URL and resolve the server root.
+
+        Raises:
+            ValueError:
+                `url` is not a valid HTTP(S) server URL.
+        """
         object.__setattr__(self, 'url', normalize_url(self.url))
         root = (
             Path(self.root)
@@ -130,14 +142,16 @@ class ServerInfo:
 
     @property
     def is_running(self) -> bool:
+        # ai: review docstring
         """
         Whether the server process is alive.
 
         Always True for a server added with `Jupyter.connect`. Trail does not know its process
-        ID, since the server can be in a container or on another machine.
+        ID, since the server can be in a container or on another machine. False if:
 
-        False if the runtime file is gone or has no valid PID, the process has exited or is a
-        zombie, or the PID was reused by a process started after the runtime file was written.
+        - the runtime file is gone or has no valid PID
+        - the process has exited, is a zombie or cannot be inspected
+        - the PID was reused by a process started after the runtime file was written
         """
         if self.path is None:
             return True
@@ -313,7 +327,8 @@ class Server(Detailed):
 
     @property
     def event_feed_websocket_url(self) -> str:
-        """Return the websocket URL of the event feed."""
+        # ai: review docstring
+        """The websocket URL of the event feed."""
         parts = urlsplit(self.info.url)
         if parts.scheme == 'https':
             scheme = 'wss'
@@ -323,11 +338,14 @@ class Server(Detailed):
         return out
 
     def locate(self, document_path: str) -> Path | None:
+        # ai: review docstring
         """
         Return the absolute path of a file that the server names relative to its root.
 
-        Returns None if the path could lead outside the root. That is an absolute path, or one
-        that contains `..`, a backslash, a colon or a NUL character.
+        Returns:
+            None if the path could lead outside the root. That is an absolute path, or one that
+            contains `..`, a backslash, a colon or a NUL character. Otherwise the resolved path.
+            Symlinks are followed even if they lead outside the root.
         """
         path = PurePosixPath(document_path)
         if (
@@ -347,12 +365,21 @@ class Server(Detailed):
             *,
             at: float | None = None,
     ) -> Message | None:
+        # ai: review docstring
         """
         Record one message from the feed as an event, or skip it, and count what happened.
 
         Keeps the message in `messages` and passes it to `Jupyter.on_message`, unless it is about
-        a file outside the project. Returns the message, or None if it cannot be parsed or Trail
-        does not handle its schema. `at` is the arrival time in seconds since the epoch.
+        a file outside the project.
+
+        Args:
+            text:
+                JSON text of the message.
+            at:
+                Arrival time in seconds since the epoch. None means now.
+
+        Returns:
+            The message, or None if it cannot be parsed or Trail does not handle its schema.
         """
         self.counts.received += 1
         try:
@@ -401,7 +428,12 @@ class Server(Detailed):
             state: State,
             reason: str | None = None,
     ) -> None:
-        """Set the state and reason, and send a notice."""
+        # ai: review docstring
+        """
+        Set the state and reason, and send a notice.
+
+        Does nothing if neither changes.
+        """
         if (
             state == self.state
             and reason == self.last_error
@@ -540,7 +572,16 @@ class Servers(Mapping[str, Server]):
         self.number = 0
 
     def __getitem__(self, url: str) -> Server:
-        """Find a server by its normalized URL."""
+        # ai: review docstring
+        """
+        Find the server whose normalized URL matches `url`.
+
+        Raises:
+            KeyError:
+                No server has this URL.
+            ValueError:
+                `url` is not a valid HTTP(S) server URL.
+        """
         out = self.data[normalize_url(url)]
         return out
 
