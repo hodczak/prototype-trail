@@ -167,8 +167,12 @@ class Renderer(Node):
         Return a field value as text.
 
         Path fields go through `display`. Other values use `fmt.flat`. A list is shown on one line.
+        The offtrailed path of a move is None and is shown as such.
         """
-        if name.endswith("path"):
+        if (
+            name.endswith("path")
+            and value is not None
+        ):
             value = self.display(value)
         return fmt.flat(value)
 

@@ -480,6 +480,15 @@ class WatchdogEvent(Event):
     Events on other paths are not recorded. The watchdog decides whether such a path should be
     tracked. The move of a directory that is not a dirasset is a `DirMovedEvent`.
 
+    The log never names an offtrailed path. See `Entries.is_offtrailed`. A move to or from one has
+    None in its place:
+
+    - `src_path` is None if the file came from an offtrailed path.
+    - `dest_path` is None if the file went to an offtrailed path. The asset keeps its path and its
+      ID, as it does after a deletion. It is found again if the file comes back.
+
+    `dest_path` is empty for an event that is not a move.
+
     >>> trail: Trail
     >>> trail.events.select[-1:]
     Events (1)
@@ -488,8 +497,8 @@ class WatchdogEvent(Event):
             ...
     """
 
-    src_path: str
-    dest_path: str = ""
+    src_path: str | None
+    dest_path: str | None = ""
     event_type: str = ""
     is_directory: bool = field(default=False, repr=False)
     is_synthetic: bool = field(default=False, repr=False)
@@ -498,9 +507,30 @@ class WatchdogEvent(Event):
     @property
     def path(self) -> str:
         # ai: review docstring
-        """The same as `src_path`. It lets `path` select any event's file."""
-        out = self.src_path
+        """
+        The same as `src_path`, or `dest_path` if the file came from an offtrailed path.
+
+        It lets `path` select any event's file.
+        """
+        if self.src_path is None:
+            out = self.dest_path
+        else:
+            out = self.src_path
         return out
+
+    def details(self) -> Iterator[tuple[str, object]]:
+        # ai: review docstring
+        """Yield the fields a repr shows. The offtrailed path of a move is shown as None."""
+        shown = dict(Event.details(self))
+        for event_field in fields(self):
+            name = event_field.name
+            if name in shown:
+                yield name, shown[name]
+            elif (
+                name in ('src_path', 'dest_path')
+                and getattr(self, name) is None
+            ):
+                yield name, None
 
     def apply(
         self,
@@ -512,7 +542,8 @@ class WatchdogEvent(Event):
         """
         Apply the event to the asset or the Dir it is about, log it and return that entry.
 
-        A move repaths an asset. On replay, the event is not logged again. The move or creation is
+        A move repaths an asset. An offtrailed path of a move is replaced with None. An asset moved
+        to one keeps its path. On replay, the event is not logged again. The move or creation is
         applied to the asset the record names, and nothing is applied to a Dir.
 
         Returns:
@@ -535,30 +566,40 @@ class WatchdogEvent(Event):
 
         if self.event_type not in EVENT_TYPES:
             return None
+        entries = trail.entries
         source = Path(self.src_path).expanduser().resolve()
         destination = None
-        if self.event_type == "moved" and self.dest_path:
+        is_move = (
+            self.event_type == "moved"
+            and bool(self.dest_path)
+        )
+        if is_move:
             destination = Path(self.dest_path).expanduser().resolve()
-        for path in (source, destination):
-            if path is None:
-                continue
-            if (
-                path in trail.entries.offtrailed
-                or trail.entries.is_metadata(path)
-            ):
-                return None
+            if entries.is_offtrailed(source, self.is_directory):
+                source = None
+            if entries.is_offtrailed(destination, self.is_directory):
+                destination = None
+        elif (
+            source in entries.offtrailed
+            or entries.is_metadata(source)
+        ):
+            return None
         entry = self._find(trail, source, destination)
         if entry is None:
             return None
-        self.src_path = str(source)
+        if source is None:
+            self.src_path = None
+        else:
+            self.src_path = str(source)
         if destination is not None:
             self.dest_path = str(destination)
+        elif is_move:
+            self.dest_path = None
         if isinstance(entry, Asset):
-            if destination is None:
-                if self.event_type == "created":
-                    entry._register()
-            elif entry.path != destination:
+            if destination is not None:
                 entry.move(destination)
+            elif self.event_type == "created":
+                entry._register()
         self.entry = entry
         trail.events.append(self)
         return entry
@@ -566,7 +607,7 @@ class WatchdogEvent(Event):
     def _find(
         self,
         trail: Trail,
-        source: Path,
+        source: Path | None,
         destination: Path | None,
     ) -> Entry | None:
         # ai: review docstring
@@ -609,6 +650,13 @@ class DirMovedEvent(WatchdogEvent):
       path relative to the directory, which the move does not change.
     - `entry` is the Dir at the directory's old or new path, or None if `.ontrail` names neither.
 
+    The offtrailed path of an asset is not logged. `.offtrail` can ignore some files of a directory
+    and not others. The assets are split into up to three events:
+
+    - One with both paths, for the assets that `.offtrail` ignores at neither path.
+    - One with None for `dest_path`, for those that went to an offtrailed path. They keep their path.
+    - One with None for `src_path`, for those that came from an offtrailed path.
+
     A move that involves no asset and no Dir is not recorded. The move of a dirasset is a
     `WatchdogEvent` about that asset.
     """
@@ -646,16 +694,17 @@ class DirMovedEvent(WatchdogEvent):
         """
         Repath the assets, log the event and return its Dir.
 
-        The assets and the Dir are set before, by `Trail._moved` or by the replay of the log. Each
-        asset keeps its ID. The Dir keeps its path, since its rule in `.ontrail` still names it. On
-        replay, the event is not logged again.
+        The assets and the Dir are set before, by the Trail or by the replay of the log. Each asset
+        keeps its ID. It also keeps its path if it went to an offtrailed one. The Dir keeps its path,
+        since its rule in `.ontrail` still names it. On replay, the event is not logged again.
 
         Returns:
             The Dir, or None if the event has none.
         """
-        destination = Path(self.dest_path)
-        for relative, asset in self.assets.items():
-            asset.move(destination / relative)
+        if self.dest_path is not None:
+            destination = Path(self.dest_path)
+            for relative, asset in self.assets.items():
+                asset.move(destination / relative)
         if not replay:
             trail.events.append(self)
         return self.entry
@@ -663,6 +712,8 @@ class DirMovedEvent(WatchdogEvent):
     def _moved_from(self, path: Path) -> Asset | None:
         # ai: review docstring
         """Return the asset this move took away from a path, or None."""
+        if self.src_path is None:
+            return None
         source = Path(self.src_path)
         if not path.is_relative_to(source):
             return None
@@ -924,9 +975,11 @@ class JSONL(Node):
         from trail.dir import Dir
 
         trail = self._trail
-        # a watchdog record keeps watchdog's name for its path
-        if "src_path" in record:
+        # a watchdog record keeps watchdog's names for its paths
+        if record.get("src_path") is not None:
             path = Path(record["src_path"])
+        elif "src_path" in record:
+            path = Path(record["dest_path"])
         else:
             path = Path(record["path"])
         if (

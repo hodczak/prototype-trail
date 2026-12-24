@@ -24,7 +24,13 @@ from watchdog.observers import Observer
 
 from trail import fmt
 from trail.asset import Asset, DirAsset
-from trail.event import OPS, DirAssetAccessEvent, FileAccessEvent, WatchdogEvent
+from trail.event import (
+    OPS,
+    DirAssetAccessEvent,
+    FileAccessEvent,
+    OnTrailAssetEvent,
+    WatchdogEvent,
+)
 from trail.node import Node
 from trail.offtrail import decide as offtrail_decision
 from trail.session import Session
@@ -1284,6 +1290,12 @@ class WatchdogSession(Session):
                 # the file may already be gone by the time the event is applied
                 with suppress(FileNotFoundError):
                     trail.assets.scan(event.dest_path or event.src_path)
+            # a file from an offtrailed path is registered first, and its move is logged after
+            if (
+                event.event_type == "moved"
+                and trail.entries.is_offtrailed(Path(event.src_path).resolve())
+            ):
+                event.apply(trail)
         # a file moved into a directory not yet watched needs that directory watched
         if moved:
             self.reconcile()
@@ -1301,7 +1313,9 @@ class WatchdogSession(Session):
 
         - A move or a deletion ends the sessions of its paths first. They are then logged before it.
         - A rename from an untracked path onto a tracked file is folded as a replacement of the
-          file. The file did not move. Its content was replaced.
+          file. The file did not move. Its content was replaced. If the tracked file was gone and
+          the path is offtrailed, there was nothing to replace. The rename is then left to apply as
+          a move.
         - A creation, open, write or close of an untracked shapefile part is folded into the session
           of its `.shp`. So is a rename of such a part into place. See `_shapefile`.
         - Any other event on a tracked file is folded, as is a creation. The session of a new file
@@ -1330,6 +1344,11 @@ class WatchdogSession(Session):
                 and replaced is not None
                 and not replaced.is_directory
             ):
+                if (
+                    trail.entries.is_offtrailed(source)
+                    and self._is_gone(replaced)
+                ):
+                    return False
                 self._add_fold(str(destination), 'replaced', at)
                 return True
             # a part renamed into place rewrites its shapefile
@@ -1370,6 +1389,36 @@ class WatchdogSession(Session):
                 return False
         self._add_fold(path, event_type, at)
         return True
+
+    def _is_gone(self, asset: Asset) -> bool:
+        # ai: review docstring
+        """
+        Whether the log says that an asset's file is not at its path.
+
+        This is so if the last file event of the asset is a deletion, or a move to an offtrailed
+        path.
+        """
+        events = self._trail.events
+        for key in reversed(events.ids):
+            event = events.data[key]
+            if not isinstance(event, OnTrailAssetEvent | WatchdogEvent):
+                continue
+            # the move of a directory is about each asset that moved with it
+            assets = event.get.assets or {}
+            if (
+                event.entry is not asset
+                and asset not in assets.values()
+            ):
+                continue
+            is_gone = (
+                isinstance(event, WatchdogEvent)
+                and (
+                    event.event_type == 'deleted'
+                    or event.dest_path is None
+                )
+            )
+            return is_gone
+        return False
 
     def _shapefile(self, path: Path) -> Path | None:
         # ai: review docstring
@@ -1583,14 +1632,18 @@ class WatchdogSession(Session):
         - The watches are reconciled afterward. A watched directory may have come or gone.
         - A creation or a move then scans the new path.
         - A move also repaths the assets that were under the old path, and logs them in one
-          `DirMovedEvent`.
+          `DirMovedEvent`. Those that went to an offtrailed path keep their path and get an event of
+          their own. So do those that came from one, after the scan.
 
         The handler closed the accesses that a deletion or a move ends when it saw the event. They
         are logged before the event. An access opened after the event is left open.
         """
         trail = self._trail
         source = Path(event.src_path).resolve()
+        # taken before the event is applied, which blanks an offtrailed path
+        destination = None
         if event.event_type == "created":
+            destination = source
             returned = self.returned(source)
             if returned is not None:
                 self.flush(returned)
@@ -1603,27 +1656,32 @@ class WatchdogSession(Session):
                     timestamp=event.timestamp,
                 )
                 source = returned.path
-        event.apply(trail)
-        if event.event_type == "deleted":
-            self.reconcile()
-            return
-        if (
+        elif (
                 event.event_type == "moved"
                 and event.dest_path
         ):
             destination = Path(event.dest_path).resolve()
-            if not trail.entries.is_metadata(source):
-                trail._moved(source, destination, event.timestamp)
-        elif event.event_type == "created":
-            destination = source
-        else:
+        entry = event.apply(trail)
+        if event.event_type == "deleted":
+            self.reconcile()
             return
+        if destination is None:
+            return
+        logged = {entry}
+        if (
+                event.event_type == "moved"
+                and not trail.entries.is_metadata(source)
+        ):
+            moved = trail._moved(source, destination, event.timestamp)
+            logged.update(moved)
         self.reconcile()
         if trail.entries.is_metadata(destination):
             return
         # files written before the watch was placed never produce an event, so they are scanned
         with suppress(FileNotFoundError, NotADirectoryError):
             trail.assets.scan(destination)
+        if event.event_type == "moved":
+            trail._arrived(source, destination, event.timestamp, logged)
 
     def returned(self, path: Path) -> DirAsset | None:
         # ai: review docstring

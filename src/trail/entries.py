@@ -147,6 +147,43 @@ class Entries(Node):
         )
         return out
 
+    def is_offtrailed(
+            self,
+            path: Path,
+            directory: bool = False,
+    ) -> bool:
+        # ai: review docstring
+        """
+        Whether a path is private, so the log must not name it.
+
+        These paths are private:
+
+        - A path in `offtrailed`.
+        - Trail metadata.
+        - A path `.offtrail` ignores.
+
+        The path of an asset or a Dir is never private, even if `.offtrail` ignores it. The log
+        already names it.
+
+        Args:
+            path:
+                Absolute path to check.
+            directory:
+                Whether the path is a directory. A rule ending in '/' needs it.
+        """
+        trail = self._trail
+        if (
+            path in trail.assets.path2entry
+            or path in trail.dirs.path2entry
+        ):
+            return False
+        out = (
+            path in self.offtrailed
+            or self.is_metadata(path)
+            or trail.offtrail.ignores(path, directory)
+        )
+        return out
+
     def is_trackable(self, path: Path) -> bool:
         # ai: review docstring
         """

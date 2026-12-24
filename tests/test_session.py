@@ -172,10 +172,20 @@ class TestSession:
 
             async def run() -> None:
                 trail = Trail(root)
+                previous = len(trail.events)
                 async with trail.watchdog.session:
                     assert source not in trail.assets
                     source.rename(destination)
                     await self.wait_until(lambda: destination in trail.assets)
+                asset: Asset = trail.assets[destination]
+                [addition, move] = trail.events.select[previous:]
+                assert isinstance(addition, OnTrailAssetEvent)
+                assert addition.entry is asset
+                assert isinstance(move, WatchdogEvent)
+                assert move.entry is asset
+                assert move.event_type == 'moved'
+                assert move.src_path is None
+                assert move.dest_path == str(destination)
 
             asyncio.run(run())
 
