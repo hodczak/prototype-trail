@@ -1196,13 +1196,15 @@ class WatchdogSession(Session):
         """
         Apply a directory event.
 
-        The event is logged only if the directory is a Dir or a directory asset.
+        The event is logged only if the directory is a Dir or a directory asset, or if assets move
+        with it.
 
         - A created directory that is a tracked dirasset moved from another watch is applied as that
           move. The dirasset's access at the old path is logged first.
         - The watches are reconciled afterward. A watched directory may have come or gone.
         - A creation or a move then scans the new path.
-        - A move also repaths the assets that were under the old path.
+        - A move also repaths the assets that were under the old path, and logs them in one
+          `DirMovedEvent`.
 
         The handler closed the accesses that a deletion or a move ends when it saw the event. They
         are logged before the event. An access opened after the event is left open.
@@ -1232,7 +1234,7 @@ class WatchdogSession(Session):
         ):
             destination = Path(event.dest_path).resolve()
             if not trail.entries.is_metadata(source):
-                trail._moved(source, destination)
+                trail._moved(source, destination, event.timestamp)
         elif event.event_type == "created":
             destination = source
         else:

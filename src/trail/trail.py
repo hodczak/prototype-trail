@@ -4,16 +4,17 @@ import json
 import logging
 import os
 import warnings
+from datetime import datetime
 from functools import cached_property
 from itertools import islice, takewhile
 from pathlib import Path
 from uuid import uuid4
 
 from trail import fmt
-from trail.asset import Asset, Assets
+from trail.asset import Assets, DirAsset
 from trail.dir import Dirs
 from trail.entries import Entries
-from trail.event import Events, WatchdogEvent
+from trail.event import DirMovedEvent, Events
 from trail.jupyter import Jupyter
 from trail.lock import Lock
 from trail.node import Node
@@ -348,34 +349,67 @@ class Trail(Node):
         self,
         source: Path,
         destination: Path,
-    ) -> list[Asset]:
+        timestamp: datetime,
+    ) -> None:
         # ai: review docstring
         """
-        Repath every asset under a renamed directory, keeping its ID.
+        Repath every asset inside a moved directory, keeping its ID.
 
-        Each repath is logged as a moved event, and the log replays it. Warns when a Dir under the
-        directory no longer exists. The rules of `.ontrail` are not rewritten to follow the rename.
+        The move is logged as one `DirMovedEvent`, and the log replays it. Nothing is logged if no
+        asset was inside and `.ontrail` names neither path. An asset stays behind if its new path is
+        in `entries.offtrailed` or is Trail metadata.
 
-        Returns:
-            The assets that were moved.
+        Warns when a Dir under the directory no longer exists. The rules of `.ontrail` are not
+        rewritten to follow the move.
+
+        Args:
+            source:
+                The directory's old path.
+            destination:
+                Its new path.
+            timestamp:
+                The time of the move.
         """
-        moved = []
+        entries = self.entries
+
+        def is_offtrailed_or_metadata(path: Path) -> bool:
+            is_either = (
+                path in entries.offtrailed
+                or entries.is_metadata(path)
+            )
+            return is_either
+
+        assets = {}
         for asset in self.assets:
             if (
                 asset.path == source
                 or not asset.path.is_relative_to(source)
             ):
                 continue
-            target = destination / asset.path.relative_to(source)
-            event = WatchdogEvent(
-                src_path=str(asset.path),
-                dest_path=str(target),
-                event_type="moved",
-                is_directory=asset.is_directory,
-                is_synthetic=True,
+            relative = asset.path.relative_to(source)
+            if not is_offtrailed_or_metadata(destination / relative):
+                assets[str(relative)] = asset
+        entry = None
+        if not (
+            is_offtrailed_or_metadata(source)
+            or is_offtrailed_or_metadata(destination)
+            # the move of a dirasset is already logged
+            or isinstance(self.assets.get(destination), DirAsset)
+        ):
+            # a Dir keeps its path, so the directory may also arrive where one is
+            entry = self.dirs.get(source, self.dirs.get(destination))
+        if (
+            assets
+            or entry is not None
+        ):
+            event = DirMovedEvent(
+                src_path=str(source),
+                dest_path=str(destination),
+                timestamp=timestamp,
+                assets=assets,
             )
-            if event.apply(self) is not None:
-                moved.append(asset)
+            event.entry = entry
+            event.apply(self)
         for directory in self.dirs:
             path = directory.path
             if (
@@ -385,7 +419,6 @@ class Trail(Node):
                 target = destination / path.relative_to(source)
                 message = f"{path} is named by .ontrail but was moved to {target}"
                 warnings.warn(message, stacklevel=2)
-        return moved
 
     def clear(self) -> None:
         # ai: review docstring

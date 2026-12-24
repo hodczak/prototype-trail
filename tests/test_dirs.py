@@ -13,7 +13,7 @@ import pytest
 from trail import Trail
 from trail.asset import Asset, DirAsset
 from trail.dir import Dir
-from trail.event import Event, OffTrailDirEvent, OnTrailDirEvent, WatchdogEvent
+from trail.event import DirMovedEvent, Event, OffTrailDirEvent, OnTrailDirEvent, WatchdogEvent
 
 
 class TestDirs:
@@ -163,11 +163,12 @@ class TestDirs:
                 [moved] = [
                     event
                     for event in trail.events.select[count:]
-                    if event.entry is data
+                    if event.get.event_type == 'moved'
                 ]
-                assert isinstance(moved, WatchdogEvent)
-                assert moved.event_type == 'moved'
+                assert isinstance(moved, DirMovedEvent)
+                assert moved.entry is data
                 assert moved.dest_path == str(renamed)
+                assert moved.assets == {'a.csv': asset}
                 # the line in .ontrail still names data/, so the Dir keeps its path
                 assert data.path == root / 'data'
                 assert trail.dirs[root / 'data'] is data

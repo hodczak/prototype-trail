@@ -21,7 +21,14 @@ from prompt_toolkit.output import DummyOutput
 from trail import Trail, fmt
 from trail.asset import DirAsset
 from trail.cli.console import Console
-from trail.event import OPS, DirAssetAccessEvent, Event, OffTrailAssetEvent, WatchdogEvent
+from trail.event import (
+    OPS,
+    DirAssetAccessEvent,
+    DirMovedEvent,
+    Event,
+    OffTrailAssetEvent,
+    WatchdogEvent,
+)
 from trail.watchdog import WatchdogSession
 
 from .playground import Playground, ZarrV3
@@ -741,8 +748,10 @@ class TestLifecycle:
                     assert recorded[0].src_path == str(old)
                     assert recorded[0].entry is asset
                     assert 'access' not in self.event_labels(recorded)[1:]
-                    assert recorded[-1].entry is asset
-                    assert recorded[-1].dest_path == str(renamed / 'cube.zarr')
+                    moved: WatchdogEvent = recorded[-1]
+                    assert isinstance(moved, DirMovedEvent)
+                    assert moved.dest_path == str(renamed)
+                    assert moved.assets == {'cube.zarr': asset}
 
             asyncio.run(run())
 

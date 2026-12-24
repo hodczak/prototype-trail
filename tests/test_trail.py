@@ -15,6 +15,7 @@ from trail.asset import Asset, DirAsset
 from trail.checkpoint import Checkpoint
 from trail.event import (
     DirAssetAccessEvent,
+    DirMovedEvent,
     Event,
     OffTrailAssetEvent,
     OffTrailDirEvent,
@@ -663,7 +664,14 @@ class TestTrail:
             assert trail.assets[renamed / 'inner.csv'] is tracked[0]
             assert tracked[0].path == renamed / 'inner.csv'
             assert inner not in trail.assets
-            # each repath is logged, so the move survives a reload
+            # the move is logged once for the directory, so it survives a reload
+            moves = [
+                event
+                for event in trail.events
+                if event.get.event_type == 'moved'
+            ]
+            assert [type(event) for event in moves] == [DirMovedEvent]
+            assert moves[0].assets == {'inner.csv': tracked[0]}
             restored = Trail(root)
             assert restored.assets.ids == trail.assets.ids
             assert restored.assets[renamed / 'inner.csv'].id == tracked[0].id

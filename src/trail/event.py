@@ -9,6 +9,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from functools import cached_property
+from itertools import islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, ClassVar, Final, Self
@@ -445,7 +446,7 @@ class WatchdogEvent(Event):
     A filesystem event on a tracked asset, or on a Dir's own directory.
 
     Events on other paths are not recorded. The watchdog decides whether such a path should be
-    tracked.
+    tracked. The move of a directory that is not a dirasset is a `DirMovedEvent`.
 
     >>> trail: Trail
     >>> trail.events.select[-1:]
@@ -479,9 +480,8 @@ class WatchdogEvent(Event):
         """
         Apply the event to the asset or the Dir it is about, log it and return that entry.
 
-        A move repaths an asset. A Dir keeps its path, since its rule in `.ontrail` still names it.
-        On replay, the event is not logged again. The move or creation is applied to the asset the
-        record names, and nothing is applied to a Dir.
+        A move repaths an asset. On replay, the event is not logged again. The move or creation is
+        applied to the asset the record names, and nothing is applied to a Dir.
 
         Returns:
             The entry, or None for an event about anything else.
@@ -542,10 +542,14 @@ class WatchdogEvent(Event):
         Return the entry the event is about, or None.
 
         That is the asset at its source or destination, or the Dir there for a directory event. An
-        entry of the wrong kind, such as a file for a directory event, is skipped.
+        entry of the wrong kind, such as a file for a directory event, is skipped. So is a Dir for a
+        move, since `DirMovedEvent` records it.
         """
         collections = [trail.assets]
-        if self.is_directory:
+        if (
+            self.is_directory
+            and self.event_type != "moved"
+        ):
             collections.append(trail.dirs)
         for collection in collections:
             for path in (source, destination):
@@ -558,6 +562,121 @@ class WatchdogEvent(Event):
                 ):
                     return entry
         return None
+
+
+@dataclass(kw_only=True, slots=True, repr=False)
+class DirMovedEvent(WatchdogEvent):
+    # ai: review docstring
+    """
+    A directory moved, with every asset inside it.
+
+    One event stands for the whole move. An event for each asset would flood the log when a folder
+    of thousands of files is renamed.
+
+    - `assets` holds the assets that moved with the directory, at any depth. Each is keyed by its
+      path relative to the directory, which the move does not change.
+    - `entry` is the Dir at the directory's old or new path, or None if `.ontrail` names neither.
+
+    A move that involves no asset and no Dir is not recorded. The move of a dirasset is a
+    `WatchdogEvent` about that asset.
+    """
+
+    # assets listed by a repr before the remainder is summarized
+    repr_limit: ClassVar[int] = 10
+
+    event_type: str = field(default="moved", init=False, repr=False)
+    is_directory: bool = field(default=True, init=False, repr=False)
+    assets: dict[str, Asset] = field(default_factory=dict)
+    entry: Dir | None = field(default=None, init=False, repr=False)
+
+    def details(self) -> Iterator[tuple[str, object]]:
+        # ai: review docstring
+        """
+        Yield the fields a repr shows, with the assets as a list of their paths in the directory.
+
+        Paths past `repr_limit` are counted, not listed.
+        """
+        for name, value in WatchdogEvent.details(self):
+            if name == "assets":
+                value = list(islice(self.assets, self.repr_limit))
+                hidden = len(self.assets) - len(value)
+                if hidden:
+                    value.append(f"<{hidden} others>")
+            yield name, value
+
+    def apply(
+        self,
+        trail: Trail,
+        *,
+        replay: bool = False,
+    ) -> Dir | None:
+        # ai: review docstring
+        """
+        Repath the assets, log the event and return its Dir.
+
+        The assets and the Dir are set before, by `Trail._moved` or by the replay of the log. Each
+        asset keeps its ID. The Dir keeps its path, since its rule in `.ontrail` still names it. On
+        replay, the event is not logged again.
+
+        Returns:
+            The Dir, or None if the event has none.
+        """
+        destination = Path(self.dest_path)
+        for relative, asset in self.assets.items():
+            asset.move(destination / relative)
+        if not replay:
+            trail.events.append(self)
+        return self.entry
+
+    def _moved_from(self, path: Path) -> Asset | None:
+        # ai: review docstring
+        """Return the asset this move took away from a path, or None."""
+        source = Path(self.src_path)
+        if not path.is_relative_to(source):
+            return None
+        relative = path.relative_to(source)
+        out = self.assets.get(str(relative))
+        return out
+
+    @classmethod
+    def from_record(
+            cls,
+            /,
+            *,
+            trail: Trail,
+            resolved_entry: Entry | None = None,
+            **record,
+    ) -> Event:
+        # ai: review docstring
+        """
+        Rebuild the event from one record of the log, with its assets looked up by id.
+
+        An asset that no earlier record is about, such as one whose events were declined, is left
+        out.
+        """
+        id2entry = trail.assets.id2entry
+        record["assets"] = {
+            relative: id2entry[identifier]
+            for relative, identifier in record["assets"].items()
+            if identifier in id2entry
+        }
+        # slots=True replaces the class that zero-argument super() captures
+        out = super(DirMovedEvent, cls).from_record(
+            trail=trail,
+            resolved_entry=resolved_entry,
+            **record,
+        )
+        return out
+
+    def to_record(self) -> dict:
+        # ai: review docstring
+        """Return the event as one record of the log, with each asset held by its id."""
+        out = WatchdogEvent.to_record(self)
+        out["assets"] = {
+            relative: asset.id
+            for relative, asset in self.assets.items()
+        }
+        return out
 
 
 @dataclass(kw_only=True, slots=True, repr=False)
@@ -1040,20 +1159,26 @@ class Events(Collection[str, Event]):
         """
         Return the tracked asset most recently moved away from a path, or None.
 
-        Moves are read from the log, newest first. Only the newest move from the path counts. The
-        asset's path already follows any later moves.
+        Moves are read from the log, newest first. A move of a directory counts for each asset that
+        was inside it. Only the newest move from the path counts. The asset's path already follows
+        any later moves.
         """
         assets = self._parent.assets
         src_path = str(path)
         for identifier in reversed(self.ids):
             event = self.data[identifier]
-            if (
-                not isinstance(event, WatchdogEvent)
-                or event.event_type != "moved"
-                or event.src_path != src_path
+            if isinstance(event, DirMovedEvent):
+                asset = event._moved_from(path)
+                if asset is None:
+                    continue
+            elif (
+                isinstance(event, WatchdogEvent)
+                and event.event_type == "moved"
+                and event.src_path == src_path
             ):
+                asset = event.entry
+            else:
                 continue
-            asset = event.entry
             if (
                 isinstance(asset, Asset)
                 and assets.id2entry.get(asset.id) is asset

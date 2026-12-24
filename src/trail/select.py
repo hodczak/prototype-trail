@@ -53,9 +53,10 @@ class Select[T: Selectable[Any], V](Node):
         events.select('cls=WatchdogEvent event_type=opened')
 
     Every comparison names its field. The value is read as the type the record holds in that
-    field. A record held by reference, such as an event's asset, compares by its id. `cls` is
-    the record's class, and `cls=Event` also holds for subclasses, as `isinstance` does. `not`
-    binds tightest, then `and`, then `or`. Terms written side by side are joined by `and`.
+    field. A record held by reference, such as an event's asset, compares by its id. A mapping of
+    records, such as the assets of a DirMovedEvent, equals the id of each of them. `cls` is the
+    record's class, and `cls=Event` also holds for subclasses, as `isinstance` does. `not` binds
+    tightest, then `and`, then `or`. Terms written side by side are joined by `and`.
 
     A slice is a term like any other. Under `and`, each term selects from what the one before it
     left. The order matters:
@@ -297,6 +298,15 @@ class Select[T: Selectable[Any], V](Node):
                 base.__name__ == value
                 for base in held.__mro__
             )
+        if (
+                isinstance(held, Mapping)
+                and isinstance(value, str)
+        ):
+            is_held = any(
+                getattr(item, 'id', None) == value
+                for item in held.values()
+            )
+            return is_held
         coerced = self.coerce(held, field, value)
         return held == coerced
 
