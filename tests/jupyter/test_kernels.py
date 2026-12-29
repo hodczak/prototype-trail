@@ -410,11 +410,6 @@ def session_dict(
 
 
 @pytest.mark.parametrize('prefix', ['', 'RTC:'])
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='the log holds its path and its code',
-)
 def test_an_offtrailed_notebook_is_not_logged(
         trail: Trail,
         server: Server,
@@ -430,11 +425,6 @@ def test_an_offtrailed_notebook_is_not_logged(
     assert trail.events.jsonl.path.read_text(encoding='utf-8') == before
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='a server started above the project shares the code of every notebook with it',
-)
 def test_a_notebook_outside_the_project_is_not_logged(
         tmp_path_factory: pytest.TempPathFactory,
         trail: Trail,
@@ -453,11 +443,6 @@ def test_a_notebook_outside_the_project_is_not_logged(
     assert trail.events.jsonl.path.read_text(encoding='utf-8') == before
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='the log holds the path of the offtrailed notebook, and code that can be from it',
-)
 def test_a_kernel_shared_with_an_offtrailed_notebook_logs_only_the_other(
         trail: Trail,
         server: Server,
@@ -483,11 +468,6 @@ def test_a_kernel_shared_with_an_offtrailed_notebook_logs_only_the_other(
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='Trail asks the kernel for its history and logs the code',
-)
 def test_the_history_of_an_offtrailed_notebook_is_not_recovered(
         trail: Trail,
         server: Server,

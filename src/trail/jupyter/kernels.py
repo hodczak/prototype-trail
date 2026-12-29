@@ -157,7 +157,9 @@ class Kernels(Node):
     """
     The kernels that a Jupyter session follows.
 
-    Logs their executions and sessions.
+    Logs their executions and sessions. A server runs kernels for every folder below its root, and
+    the log leaves out notebooks and consoles that are offtrailed or outside the project. See
+    `_is_private`.
     """
 
     _parent: JupyterSession
@@ -306,14 +308,20 @@ class Kernels(Node):
             documents = tuple(
                 path
                 for path in current
-                if path in kernel.documents
-                or self._is_document(server, path)
+                if not self._is_private(server, path)
+                and (
+                    path in kernel.documents
+                    or self._is_document(server, path)
+                )
             )
             for path in documents:
                 if path not in kernel.documents:
                     self._log_session(kernel, 'attached', path)
             for path in kernel.documents:
-                if path not in documents:
+                if (
+                    path not in documents
+                    and not self._is_private(server, path)
+                ):
                     self._log_session(kernel, 'detached', path)
             kernel.paths = current
             kernel.documents = documents
@@ -355,6 +363,53 @@ class Kernels(Node):
             if verb != 'detached'
         ]
         out = tuple(sorted(attached))
+        return out
+
+    def _is_private(
+            self,
+            server: Server,
+            path: str,
+    ) -> bool:
+        # ai: review docstring
+        """
+        Whether the log must leave out a notebook or console and the code it runs.
+
+        This is so if the path is offtrailed, outside the project or outside the server root. A
+        path that names no file is judged by its folder, as for a console.
+
+        Args:
+            server:
+                Server that runs the kernel.
+            path:
+                Path of a session, relative to the server root. A collaborative document's path
+                starts with its drive, such as `RTC:`.
+        """
+        drive, colon, rest = path.partition(':')
+        if (
+            colon
+            and '/' not in drive
+        ):
+            path = rest
+        located = server.local_path(path)
+        if located is None:
+            return True
+        trail = self._trail
+        if trail.entries.is_offtrailed(located):
+            return True
+        is_private = (
+            trail.assets.get(located) is None
+            and not self._parent._parent.is_inside_project(located.parent)
+        )
+        return is_private
+
+    def _public_paths(self, kernel: _Kernel) -> list[str]:
+        # ai: review docstring
+        """Return the kernel's notebooks and consoles that the log can name."""
+        out = [
+            path
+            for path in kernel.paths
+            if not self._is_private(kernel.server, path)
+        ]
         return out
 
     @staticmethod
@@ -545,7 +600,8 @@ class Kernels(Node):
         """
         Log the inputs a kernel ran while Trail was not listening.
 
-        Skips inputs that are already logged or still running.
+        Skips inputs that are already logged or still running. History does not say which notebook
+        ran an input. Nothing is logged if the log must leave out one of the kernel's notebooks.
 
         Returns:
             The `recovered` events that were logged.
@@ -563,7 +619,11 @@ class Kernels(Node):
             ).get('history')
             or []
         )
-        if not isinstance(session, str):
+        paths = self._public_paths(kernel)
+        if (
+            not isinstance(session, str)
+            or len(paths) < len(kernel.paths)
+        ):
             return []
         logged = {
             event.execution_count
@@ -596,7 +656,7 @@ class Kernels(Node):
                 'request_id': None,
                 'execution_count': count,
                 'code': str(entry[2]),
-                'paths': list(kernel.paths),
+                'paths': paths,
                 'cell_id': None,
             }
             event = ExecutionEvent(
@@ -617,7 +677,8 @@ class Kernels(Node):
         Log the `started` event of an execution, once.
 
         Returns:
-            The event, or None if it was logged before or the code has not arrived.
+            The event. None if it was logged before, the code has not arrived or `_log` left the
+            execution out.
         """
         if execution.timer is not None:
             execution.timer.cancel()
@@ -682,17 +743,28 @@ class Kernels(Node):
             execution: _Execution,
             verb: str,
             at: datetime,
-    ) -> ExecutionEvent:
+    ) -> ExecutionEvent | None:
         # ai: review docstring
-        """Log an execution event at the given time."""
+        """
+        Log an execution event at the given time.
+
+        Returns:
+            The event. None if the notebook that ran the code must be left out of the log. If no
+            page named the notebook, that is so for any notebook of the kernel.
+        """
+        paths = self._public_paths(kernel)
         # the page that sent the request names its document, even on a kernel shared by several
         request = self.requests.get(execution.request_id)
         if (
             request is not None
             and request.document_path
         ):
+            if self._is_private(kernel.server, request.document_path):
+                return None
             local_path, asset = self._resolve(kernel, request.document_path)
         else:
+            if len(paths) < len(kernel.paths):
+                return None
             local_path, asset = self._resolve(kernel)
         data: dict[str, Any] = {
             'verb': verb,
@@ -701,7 +773,7 @@ class Kernels(Node):
             'request_id': execution.request_id,
             'execution_count': execution.execution_count,
             'code': execution.code,
-            'paths': list(kernel.paths),
+            'paths': paths,
             'started_at': execution.started.isoformat(),
         }
         if request is not None:

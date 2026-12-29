@@ -41,12 +41,13 @@ class Source:
         """
         Find the data file of the map source at `message.data['object'][key]`.
 
-        The server that sent the message resolves the path.
+        The server that sent the message resolves the path. If the file is offtrailed, its path is
+        replaced with None in the payload, since the log must not name it.
 
         Returns:
-            None if the source names no file, a path that `Server.local_path` rejects, or an
-            untracked file outside the project. Otherwise the Source. Its asset is None if the file
-            is untracked.
+            None if the source names no file, a path that `Server.local_path` rejects, an
+            offtrailed file, or an untracked file outside the project. Otherwise the Source. Its
+            asset is None if the file is untracked.
         """
         value = message.data['object'].get(key)
         if not isinstance(value, dict):
@@ -68,6 +69,10 @@ class Source:
             moved = trail.events.moved_from(path)
             if moved is not None:
                 path = moved.path
+        if trail.entries.is_offtrailed(path):
+            value['path'] = None
+            value['resolved_path'] = None
+            return None
         asset = trail.assets.get(path)
         if (
             asset is None

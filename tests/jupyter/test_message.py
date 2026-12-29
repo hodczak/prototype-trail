@@ -706,11 +706,6 @@ def test_a_run_of_an_untracked_file_is_dropped(
 
 
 @pytest.mark.parametrize('is_layer', [True, False])
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='the log holds the path of the offtrailed file',
-)
 def test_an_offtrailed_source_file_is_not_named(
         trail: Trail,
         server: Server,
