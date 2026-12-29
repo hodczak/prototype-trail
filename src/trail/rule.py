@@ -94,11 +94,12 @@ class Rule(str):
                 if MAGIC.search(part)
             )
             index = next(wildcards, len(parts) - 1)
-        base = (
-            anchor
-            .joinpath(*parts[:index])
-            .resolve()
-        )
+        base = anchor.joinpath(*parts[:index])
+        try:
+            base = base.resolve()
+        except RuntimeError:
+            msg = f'Not a directory: {str(base)!r} is a symlink that leads back to itself'
+            raise ValueError(msg) from None
         rest = parts[index:]
         if not rest:
             out = base, ''
@@ -243,6 +244,8 @@ class Rule(str):
         - A path inside the project is written relative to it. A path under the home directory
           starts with '~/'. Any other path stays absolute.
         - A leading '!' is kept.
+        - A rule that would start with '#' gets './' if it is a path, and '\\' if it is a pattern. The
+          file holds a line that starts with '#' as a comment.
 
         A word without a '/' is read as follows. '.', '..' and '~' are always paths.
 
@@ -296,6 +299,12 @@ class Rule(str):
             and body not in ('.', '..', '~')
         ):
             if MAGIC.search(body):
+                # a line that starts with '#' is a comment, as in .gitignore
+                if (
+                    body.startswith('#')
+                    and not negated
+                ):
+                    body = f'\\{body}'
                 out = Rule(prefix + body)
                 return out
             if body.startswith('.'):
@@ -372,8 +381,11 @@ class Rule(str):
             )
             alone = '/' in line.rstrip('/') or root
             # without its './', a line naming something directly in the project would be a root
-            # scope
-            if not alone:
+            # scope, and one that starts with '#' a comment
+            if (
+                not alone
+                or line.startswith('#')
+            ):
                 line = f'./{line}'
             return line
         home = (

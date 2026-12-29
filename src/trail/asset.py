@@ -360,7 +360,8 @@ def walk(
     """
     Yield the files in each directory of `walks`.
 
-    A dirasset is yielded as a candidate and never entered. Symlinks are skipped.
+    A dirasset is yielded as a candidate and never entered. Symlinks are skipped. A directory of
+    `walks` that cannot be read is skipped with a warning.
 
     Args:
         walks:
@@ -384,19 +385,23 @@ def walk(
         if not covered:
             kept.append(root)
     for root in kept:
-        if not root.is_dir():
+        try:
+            entries = list(os.scandir(root))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as error:
+            warnings.warn(f"{root} is not scanned: {error.strerror}", stacklevel=2)
             continue
         if not walks[root]:
-            with os.scandir(root) as entries:
-                for entry in entries:
-                    path = Path(entry.path)
-                    if entry.is_symlink():
-                        continue
-                    if (
-                        entry.is_file()
-                        or DirAsset.is_match(path)
-                    ):
-                        yield path
+            for entry in entries:
+                path = Path(entry.path)
+                if entry.is_symlink():
+                    continue
+                if (
+                    entry.is_file()
+                    or DirAsset.is_match(path)
+                ):
+                    yield path
             continue
         for directory, dirnames, filenames in os.walk(root):
             parent = Path(directory)

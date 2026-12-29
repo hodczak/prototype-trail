@@ -340,18 +340,12 @@ class TestUntrustedProject:
 class TestRules:
     """A folder with an odd name, a broken link or no read permission must not break the rules."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='the rule is read back as a comment',
-    )
     def test_a_folder_that_starts_with_a_hash_stays_a_rule(self, root: Path) -> None:
         (root / '#raw').mkdir()
         trail = Trail(root)
         rule, = trail.ontrail.add('#raw')
         assert rule in Trail(root).ontrail
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason='the pattern is a comment')
     def test_a_pattern_that_starts_with_a_hash_takes_files(self, root: Path) -> None:
         path = root / '#notes.txt'
         path.touch()
@@ -360,7 +354,6 @@ class TestRules:
         assert path in trail.assets
         assert rule in Trail(root).ontrail
 
-    @pytest.mark.xfail(strict=True, raises=RuntimeError, reason='the project cannot be opened')
     def test_a_rule_for_a_link_to_itself_is_reported(self, root: Path) -> None:
         (root / 'loop').symlink_to('loop')
         (root / '.ontrail').write_text('./\n*.csv\nloop/\n', encoding='utf-8')
@@ -373,7 +366,6 @@ class TestRules:
         not hasattr(os, 'geteuid') or os.geteuid() == 0,
         reason='root can read every folder',
     )
-    @pytest.mark.xfail(strict=True, raises=PermissionError, reason='the project cannot be opened')
     def test_a_folder_trail_cannot_read_is_skipped(
             self,
             root: Path,
