@@ -37,10 +37,8 @@ def receive_and_record(
         text: str,
         at: float | None = None,
 ) -> Message | None:
-    """Parse `text` as a message from `server`. Record it unless it parses to None."""
-    message = Message.from_text(server, text, at=at)
-    if message is not None:
-        message.record()
+    """The message `server` makes from `text`, or None if it cannot handle the text."""
+    message = server.handle_message_json(text, at=at)
     return message
 
 

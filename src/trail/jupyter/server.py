@@ -18,7 +18,15 @@ from tornado.websocket import websocket_connect
 
 from trail import fmt, log
 from trail.details import Detailed
-from trail.jupyter.message import DeliveryHistory, Message, MessageQueue, SkipReason
+from trail.jupyter.message import (
+    PREFIX,
+    DeliveryHistory,
+    Message,
+    MessageParseError,
+    MessagePayloadValidationError,
+    MessageQueue,
+    SkipReason,
+)
 
 if TYPE_CHECKING:
     from tornado.websocket import WebSocketClientConnection
@@ -333,6 +341,61 @@ class Server(Detailed):
         out = (self.info.root / Path(*path.parts)).resolve()
         return out
 
+    def handle_message_json(
+            self,
+            text: str,
+            *,
+            at: float | None = None,
+    ) -> Message | None:
+        """
+        Record one message from the feed as an event, or skip it, and count what happened.
+
+        Keeps the message in `messages` and passes it to `Jupyter.on_message`, unless it is about
+        a file outside the project. Returns the message, or None if it cannot be parsed or Trail
+        does not handle its schema. `at` is the arrival time in seconds since the epoch.
+        """
+        self.counts.received += 1
+        try:
+            message = Message.from_text(self, text, number=self.counts.received, at=at)
+        except MessageParseError as error:
+            self.counts.skipped[SkipReason.INVALID_MESSAGE] += 1
+            logger.warning(
+                'Skipped message #%d from server #%d: %s',
+                self.counts.received,
+                self.number,
+                error,
+            )
+            return None
+        if not message.schema.startswith(PREFIX):
+            if message.schema not in self.counts.unhandled_schema:
+                logger.debug('Ignoring messages from server #%d with %s', self.number, message.schema)
+            self.counts.unhandled_schema[message.schema] += 1
+            return None
+        try:
+            event = message.record()
+        except MessagePayloadValidationError as error:
+            event = None
+            message.skip_reason = SkipReason.INVALID_PAYLOAD
+            logger.warning('Could not read a message with %s: %s', message.schema, error)
+        if event is not None:
+            self.counts.recorded += 1
+        if message.skip_reason is not None:
+            self.counts.skipped[message.skip_reason] += 1
+            logger.debug(
+                'Skipped message #%d from server #%d: %s',
+                message.number,
+                self.number,
+                message.skip_reason,
+            )
+        if message.skip_reason not in (
+            SkipReason.OUTSIDE_PROJECT,
+            SkipReason.OUTSIDE_ROOT,
+            SkipReason.UNSAVED,
+        ):
+            self.messages.append(message)
+            self.session._parent.message(message)
+        return message
+
     def fail(
             self,
             state: State,
@@ -408,9 +471,7 @@ class Server(Detailed):
                         # connection has closed
                         break
                     try:
-                        message = Message.from_text(self, text)
-                        if message is not None:
-                            message.record()
+                        self.handle_message_json(text)
                     except Exception as error:  # noqa: BLE001
                         self.counts.skipped[SkipReason.RECORD_ERROR] += 1
                         # exception text can contain payloads or credentials from a callback.

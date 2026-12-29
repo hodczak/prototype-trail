@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from collections import OrderedDict, deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -10,7 +9,7 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from trail import fmt, log
+from trail import fmt
 from trail.asset import Asset
 from trail.details import Detailed
 from trail.jupyter.event import JupyterEvent
@@ -19,8 +18,6 @@ if TYPE_CHECKING:
     from trail.jupyter.server import Server
 
 PREFIX = 'https://schema.jupytergis.org/events/'
-
-logger = logging.getLogger(__name__)
 
 
 class SkipReason(StrEnum):
@@ -44,6 +41,60 @@ class SkipReason(StrEnum):
     DUPLICATE_DELIVERY = 'duplicate delivery'
     # recording raised an error
     RECORD_ERROR = 'record error'
+
+
+class MessageParseError(ValueError):
+    """The text of a feed message is not a JSON object with a schema ID."""
+
+
+class MessagePayloadValidationError(ValueError):
+    """The payload of a feed message lacks a field that Trail needs."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MessagePayload:
+    """
+    The fields of a JupyterGIS message that Trail reads to find its map.
+
+    Jupyter Server checks the type of each field against the event's schema before it sends the
+    message. Only missing fields are checked here.
+    """
+
+    # path of the map relative to the server root, or None if the map has not been saved
+    document_path: str | None
+    # client ID of the map copy that sent the message, or None if omitted
+    subject: str | None
+    # stream and sequence number, which a repeated delivery shares, or None if omitted
+    delivery: tuple[str, int] | None
+
+    @classmethod
+    def from_data(cls, data: dict[str, Any]) -> MessagePayload:
+        """
+        Read the fields from the data of a message.
+
+        Raises MessagePayloadValidationError if the verb, the object or the object's document
+        path is missing.
+        """
+        obj = data.get('object')
+        if (
+                data.get('verb') is None
+                or obj is None
+                or 'document_path' not in obj
+        ):
+            msg = 'Expected a verb and an object with a document path'
+            raise MessagePayloadValidationError(msg)
+        document_path = obj['document_path']
+        subject = data.get('subject')
+        stream = data.get('stream')
+        seq = data.get('seq')
+        delivery = None
+        if (
+                stream is not None
+                and seq is not None
+        ):
+            delivery = (stream, seq)
+        out = cls(document_path=document_path, subject=subject, delivery=delivery)
+        return out
 
 
 @dataclass(kw_only=True, slots=True, repr=False)
@@ -75,44 +126,34 @@ class Message(Detailed):
             server: Server,
             text: str,
             *,
+            number: int,
             at: float | None = None,
-    ) -> Message | None:
+    ) -> Message:
         """
-        Parse one feed message and count it on the server. Return None if the text is not a
-        JSON object with a schema id, or if the schema is not a JupyterGIS one.
+        Parse the text of one feed message. `at` is its arrival time in seconds since the epoch.
+
+        Raises MessageParseError if the text is not a JSON object with a schema ID.
         """
-        server.counts.received += 1
         try:
-            payload = json.loads(text)
-            if not isinstance(payload, dict):
-                raise TypeError
-            schema = payload.pop('schema_id')
-            if not isinstance(schema, str):
-                raise TypeError
-        except (ValueError, TypeError, KeyError):
-            server.counts.skipped[SkipReason.INVALID_MESSAGE] += 1
-            logger.warning(
-                'Skipped message #%d from server #%d: %s',
-                server.counts.received,
-                server.number,
-                SkipReason.INVALID_MESSAGE,
-            )
-            return None
-        if not schema.startswith(PREFIX):
-            if schema not in server.counts.unhandled_schema:
-                logger.debug('Ignoring messages from server #%d with %s', server.number, schema)
-            server.counts.unhandled_schema[schema] += 1
-            return None
+            data = json.loads(text)
+        except ValueError as error:
+            raise MessageParseError('Expected JSON text') from error
+        if (
+                not isinstance(data, dict)
+                or not isinstance(data.get('schema_id'), str)
+        ):
+            raise MessageParseError('Expected a JSON object with a schema ID')
+        schema = data.pop('schema_id')
         if at is None:
             timestamp = datetime.now(UTC)
         else:
             timestamp = datetime.fromtimestamp(at, UTC)
         out = cls(
-            number=server.counts.received,
+            number=number,
             timestamp=timestamp,
             server=server,
             schema=schema,
-            data=payload,
+            data=data,
         )
         return out
 
@@ -135,84 +176,67 @@ class Message(Detailed):
             if value is not None:
                 yield name, value
 
-    def record(self) -> None:
+    def record(self) -> JupyterEvent | None:
         """
-        Record the message as an event, or skip it with a reason. Counts a skip on the server.
-        Keeps the message in `server.messages` unless it is unsaved or outside the server root
-        or the project. Passes a kept message to `Jupyter.on_message`.
-        """
-        server = self.server
-        try:
-            self._record()
-        except (ValueError, TypeError, KeyError, AttributeError) as error:
-            self.skip_reason = SkipReason.INVALID_PAYLOAD
-            logger.warning('Could not read a message with %s: %s', self.schema, log.stack(error))
-        if self.skip_reason is not None:
-            server.counts.skipped[self.skip_reason] += 1
-            logger.debug(
-                'Skipped message #%d from server #%d: %s',
-                self.number,
-                server.number,
-                self.skip_reason,
-            )
-        if self.skip_reason in (
-                SkipReason.OUTSIDE_PROJECT,
-                SkipReason.OUTSIDE_ROOT,
-                SkipReason.UNSAVED,
-        ):
-            return
-        server.messages.append(self)
-        server.session._parent.message(self)
+        Add the message to the log as an event, and return the event.
 
-    def _record(self) -> None:
+        Returns None if the message is skipped, and sets `skip_reason`. Raises
+        MessagePayloadValidationError if the payload lacks a field.
         """
-        Find the map file and its tracked asset, then record the event. Writes the file to
-        `path` and the asset to `asset`. Skips the message if the file cannot be used or
-        the delivery was already recorded.
-        """
-        server = self.server
-        session = server.session
-        jupyter = session._parent
-        trail = session._trail
-        data = self.data
+        payload = MessagePayload.from_data(self.data)
+        skip_reason = self._find_asset(payload)
+        # only stream identity identifies a retried delivery across views
         if (
-                not isinstance(data.get('verb'), str)
-                or not isinstance(data.get('object'), dict)
+                skip_reason is None
+                and payload.delivery in self.server.deliveries
         ):
-            raise TypeError('Expected a verb and object')
-        document_path = data['object']['document_path']
-        if (
-                document_path is not None
-                and not isinstance(document_path, str)
-        ):
-            raise ValueError('Expected a document path or null')
-        subject = data.get('subject')
-        if (
-                'subject' in data
-                and not isinstance(subject, str)
-        ):
-            raise ValueError('Expected a subject string')
+            skip_reason = SkipReason.DUPLICATE_DELIVERY
+        if skip_reason is not None:
+            self.skip_reason = skip_reason
+            return None
+        event_cls = JupyterEvent.registry.get(self.schema)
+        fields = dict(
+            data=self.data,
+            server=self.server.info.url,
+            path=str(self.path),
+            timestamp=self.timestamp,
+        )
+        if event_cls is None:
+            event = JupyterEvent(schema=self.schema, **fields)
+        else:
+            event = event_cls(**fields)
+        event.entry = self.asset
+        # todo: add burst and save handling for non-focus events separately
+        event.apply(self.server.session._trail)
+        self.event = event
+        if payload.delivery is not None:
+            self.server.deliveries.add(payload.delivery)
+        return event
 
+    def _find_asset(self, payload: MessagePayload) -> SkipReason | None:
+        """
+        Find the map file and its tracked asset, and set `path` and `asset`.
+
+        Returns why the message cannot be recorded, or None if it can.
+        """
+        trail = self.server.session._trail
         # an unsaved map belongs to no project, even if the server root is the home directory
         if (
-                not document_path
-                or PurePosixPath(document_path).name == 'unsaved_project'
+                not payload.document_path
+                or PurePosixPath(payload.document_path).name == 'unsaved_project'
         ):
-            self.skip_reason = SkipReason.UNSAVED
-            return
-        path = server.locate(document_path)
+            return SkipReason.UNSAVED
+        path = self.server.locate(payload.document_path)
         if path is None:
-            self.skip_reason = SkipReason.OUTSIDE_ROOT
-            return
+            return SkipReason.OUTSIDE_ROOT
         self.path = path
-        asset = server.subject2asset.get(subject)
+        asset = self.server.subject2asset.get(payload.subject)
         # todo: replace subject links when room IDs are available
         if (
                 asset is not None
                 and trail.assets.id2entry.get(asset.id) is not asset
         ):
-            self.skip_reason = SkipReason.OFFTRAILED
-            return
+            return SkipReason.OFFTRAILED
         if (
                 asset is None
                 and not path.exists()
@@ -232,58 +256,23 @@ class Message(Detailed):
                         and trail.offtrail.ignores(path)
                 )
         ):
-            self.skip_reason = SkipReason.OFFTRAILED
-            return
+            return SkipReason.OFFTRAILED
         if (
                 asset is None
-                and not jupyter.is_inside_project(path.parent)
+                and not trail.jupyter.is_inside_project(path.parent)
         ):
-            self.skip_reason = SkipReason.OUTSIDE_PROJECT
-            return
+            return SkipReason.OUTSIDE_PROJECT
         if not path.is_file():
-            self.skip_reason = SkipReason.FILE_MISSING
-            return
+            return SkipReason.FILE_MISSING
         if asset is None:
             trail.assets.scan(path)
             asset = trail.assets.get(path)
         if asset is not None:
             self.path = asset.path
-            if subject:
-                server.subject2asset[subject] = asset
+            if payload.subject is not None:
+                self.server.subject2asset[payload.subject] = asset
         self.asset = asset
-
-        # only stream identity identifies a retried delivery across views
-        stream = data.get('stream')
-        seq = data.get('seq')
-        delivery = None
-        if (
-                isinstance(stream, str)
-                and stream
-                and type(seq) is int
-                and seq >= 0
-        ):
-            delivery = (stream, seq)
-            if delivery in server.deliveries:
-                self.skip_reason = SkipReason.DUPLICATE_DELIVERY
-                return
-        event_cls = JupyterEvent.registry.get(self.schema)
-        fields = dict(
-            data=data,
-            server=server.info.url,
-            path=str(self.path),
-            timestamp=self.timestamp,
-        )
-        if event_cls is None:
-            event = JupyterEvent(schema=self.schema, **fields)
-        else:
-            event = event_cls(**fields)
-        event.entry = asset
-        # todo: add burst and save handling for non-focus events separately
-        event.apply(trail)
-        self.event = event
-        server.counts.recorded += 1
-        if delivery is not None:
-            server.deliveries.add(delivery)
+        return None
 
 
 class MessageQueue(deque[Message]):

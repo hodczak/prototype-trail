@@ -81,9 +81,9 @@ def test_skipped_messages_are_logged_with_the_reason(
         caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.DEBUG, 'trail.jupyter')
-    receive_and_record(server, 'not json')
-    receive_and_record(server, map_event_json(path=None))
-    assert 'Skipped message #1 from server #1: invalid message' in caplog.messages
+    server.handle_message_json('not json')
+    server.handle_message_json(map_event_json(path=None))
+    assert 'Skipped message #1 from server #1: Expected JSON text' in caplog.messages
     assert 'Skipped message #2 from server #1: unsaved' in caplog.messages
 
 
@@ -93,8 +93,8 @@ def test_an_ignored_schema_is_logged_once(
 ) -> None:
     caplog.set_level(logging.DEBUG, 'trail.jupyter')
     text = json.dumps(dict(schema_id='https://events.jupyter.org/other'))
-    receive_and_record(server, text)
-    receive_and_record(server, text)
+    server.handle_message_json(text)
+    server.handle_message_json(text)
     ignored = [
         message
         for message in caplog.messages

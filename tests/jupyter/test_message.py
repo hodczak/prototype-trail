@@ -241,6 +241,35 @@ def test_unknown_and_bad_messages_do_not_end_the_feed(
     assert receive_and_record(server, map_event_json()).event is not None
 
 
+@pytest.mark.parametrize('missing', ['verb', 'object', 'document_path'])
+def test_a_payload_without_a_required_field_is_invalid(
+        missing: str,
+        trail: Trail,
+        server: Server,
+) -> None:
+    payload = json.loads(map_event_json())
+    if missing == 'document_path':
+        del payload['object']['document_path']
+    else:
+        del payload[missing]
+    message: Message | None = receive_and_record(server, json.dumps(payload))
+    assert message.skip_reason == 'invalid payload'
+    assert message.event is None
+    assert server.counts.skipped == {'invalid payload': 1}
+    assert server.counts.recorded == 0
+
+
+def test_a_message_without_a_subject_is_recorded(
+        trail: Trail,
+        server: Server,
+) -> None:
+    payload = json.loads(map_event_json())
+    del payload['subject']
+    message: Message | None = receive_and_record(server, json.dumps(payload))
+    assert message.event.entry is trail.assets[trail.dir.parent / 'map.jGIS']
+    assert not server.subject2asset
+
+
 def test_messages_are_bounded_and_keep_arrival_numbers(
         trail: Trail,
         server: Server,

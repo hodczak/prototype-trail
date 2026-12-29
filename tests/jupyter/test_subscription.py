@@ -66,10 +66,14 @@ def test_websocket_auth_delivery_reconnect_and_shutdown(
                     await wait_until(lambda: server.counts.recorded == 2)
                     assert len(requests) == 2
                     sockets[-1].write_message('invalid json')
+                    # a path of the wrong type raises an error that Trail does not expect
+                    text = map_event_json().replace('"map.jGIS"', '1')
+                    sockets[-1].write_message(text)
                     text = map_event_json()
                     sockets[-1].write_message(text)
                     await wait_until(lambda: server.counts.recorded == 3)
                     assert server.counts.skipped['invalid message'] == 1
+                    assert server.counts.skipped['record error'] == 1
                     jupyter.disconnect(url)
                     await wait_until(lambda: server.task.done())
                     assert server.state == 'disconnected'
