@@ -335,6 +335,7 @@ class Kernels(Node):
                 key[0] == server.info.url
                 and key[1] not in found
             ):
+                self._start_waiting(kernel)
                 for path in kernel.documents:
                     self._log_session(kernel, 'detached', path)
                 self._drop(key)
@@ -523,6 +524,7 @@ class Kernels(Node):
             and session != kernel.session
         ):
             if kernel.session:
+                self._start_waiting(kernel)
                 for path in kernel.documents:
                     self._log_session(kernel, 'restarted', path)
                 kernel.executions.clear()
@@ -692,6 +694,17 @@ class Kernels(Node):
         execution.event = out
         return out
 
+    def _start_waiting(self, kernel: _Kernel) -> None:
+        # ai: review docstring
+        """
+        Log the `started` events that still wait for the page to name their cell.
+
+        It is called when the kernel restarts or is no longer followed. The code it was running can
+        be the reason, as with `exit()`.
+        """
+        for execution in kernel.executions.values():
+            self._start(kernel, execution)
+
     def _resolve(
             self,
             kernel: _Kernel,
@@ -822,14 +835,12 @@ class Kernels(Node):
 
     def _drop(self, key: tuple[str, str]) -> None:
         # ai: review docstring
-        """Stop following a kernel."""
+        """Stop following a kernel. Its executions that wait to be logged are logged first."""
         kernel = self.data.pop(key, None)
         if kernel is None:
             return
         logger.debug('Stopped following kernel %s', kernel.id)
-        for execution in kernel.executions.values():
-            if execution.timer is not None:
-                execution.timer.cancel()
+        self._start_waiting(kernel)
         if kernel.socket is not None:
             kernel.socket.close()
         if (

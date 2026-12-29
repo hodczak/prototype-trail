@@ -483,11 +483,6 @@ def test_the_history_of_an_offtrailed_notebook_is_not_recovered(
 
 
 @pytest.mark.parametrize('ending', ['restarted', 'detached'])
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='the code that ended the kernel is lost, or logged in the session after it',
-)
 def test_code_that_ends_its_kernel_is_logged_before_the_end(
         trail: Trail,
         server: Server,
