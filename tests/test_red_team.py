@@ -140,11 +140,6 @@ class TestLog:
 class TestConsumer:
     """One event that fails must not stop the recording of the others."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=TimeoutError,
-        reason='nothing more is recorded, and the session never stops',
-    )
     def test_recording_goes_on_after_a_link_to_itself(self, root: Path) -> None:
         def link_to_itself() -> None:
             """Create the link `loop.csv` with itself as its target."""
@@ -154,11 +149,6 @@ class TestConsumer:
         assert events == []
         assert root / 'last.csv' in trail.assets
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=RuntimeError,
-        reason='the sessions of the other files are lost',
-    )
     def test_a_failing_observer_does_not_lose_other_files_at_the_end(
             self,
             root: Path,

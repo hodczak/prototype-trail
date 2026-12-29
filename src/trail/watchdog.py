@@ -11,8 +11,8 @@ import time
 import warnings
 import weakref
 from collections import UserDict, deque
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cached_property, partial
@@ -1245,7 +1245,8 @@ class WatchdogSession(Session):
 
         A closed access is logged. An arrival is applied to the Trail. An exception from the
         observer thread is logged as an error. An event about a watched directory that arrives
-        twice in one call is applied once.
+        twice in one call is applied once. An item that fails is logged as an error, and the rest
+        are still applied.
 
         Items are taken one at a time. A `flush` reached from here then still finds every access
         queued after the current item.
@@ -1253,7 +1254,6 @@ class WatchdogSession(Session):
         Returns:
             True at STOP. False once the queue is empty.
         """
-        trail = self._trail
         moved = False
         # a watched directory is reported by its own watch and by its parent's, so the same
         # event about it can arrive twice
@@ -1267,7 +1267,8 @@ class WatchdogSession(Session):
                 stopped = True
                 break
             if isinstance(item, Access):
-                self.record(item)
+                with self._reporting():
+                    self.record(item)
                 continue
             if isinstance(item, Exception):
                 logger.error('The watchdog handler failed on an event', exc_info=item)
@@ -1277,30 +1278,65 @@ class WatchdogSession(Session):
                 key = (event.event_type, event.src_path, event.dest_path)
                 if key not in seen:
                     seen.add(key)
-                    self.apply_directory(event)
+                    with self._reporting():
+                        self.apply_directory(event)
                 continue
-            if self._fold(event, item.at):
-                continue
-            entry = event.apply(trail)
-            if entry is not None:
-                moved |= event.event_type == "moved"
-                continue
-            # a file appearing that is not tracked is tracked if .ontrail takes it
-            if event.event_type in ("created", "moved"):
-                # the file may already be gone by the time the event is applied
-                with suppress(FileNotFoundError):
-                    trail.assets.scan(event.dest_path or event.src_path)
-            # a file from an offtrailed path is registered first, and its move is logged after
-            if (
-                event.event_type == "moved"
-                and trail.entries.is_offtrailed(Path(event.src_path).resolve())
-            ):
-                event.apply(trail)
+            with self._reporting():
+                moved |= self._apply_file(event, item.at)
         # a file moved into a directory not yet watched needs that directory watched
         if moved:
-            self.reconcile()
+            with self._reporting():
+                self.reconcile()
         self._end_folds(time.time())
         return stopped
+
+    @staticmethod
+    @contextmanager
+    def _reporting() -> Iterator[None]:
+        # ai: review docstring
+        """Log an exception as an error. The consumer then goes on with the next item."""
+        try:
+            yield
+        except Exception:
+            logger.exception('The watchdog consumer failed on an item')
+
+    def _apply_file(
+            self,
+            event: WatchdogEvent,
+            at: float,
+    ) -> bool:
+        # ai: review docstring
+        """
+        Apply a file event, unless it is folded into its file's session.
+
+        Args:
+            event:
+                Event about a file.
+            at:
+                Time the event arrived, in seconds since the epoch.
+
+        Returns:
+            Whether the event moved an asset.
+        """
+        trail = self._trail
+        if self._fold(event, at):
+            return False
+        entry = event.apply(trail)
+        if entry is not None:
+            is_moved = event.event_type == "moved"
+            return is_moved
+        # a file appearing that is not tracked is tracked if .ontrail takes it
+        if event.event_type in ("created", "moved"):
+            # the file may already be gone by the time the event is applied
+            with suppress(FileNotFoundError):
+                trail.assets.scan(event.dest_path or event.src_path)
+        # a file from an offtrailed path is registered first, and its move is logged after
+        if (
+            event.event_type == "moved"
+            and trail.entries.is_offtrailed(Path(event.src_path).resolve())
+        ):
+            event.apply(trail)
+        return False
 
     def _fold(
             self,
@@ -1476,6 +1512,8 @@ class WatchdogSession(Session):
         # ai: review docstring
         """
         End the file sessions whose deadline has passed at `now`, or all if `now` is None.
+
+        A session that fails is logged as an error, and the rest still end.
         """
         due = [
             path
@@ -1484,7 +1522,8 @@ class WatchdogSession(Session):
             or fold.deadline(self.fold_settle, self.fold_quiet) <= now
         ]
         for path in due:
-            self.end_fold(path)
+            with self._reporting():
+                self.end_fold(path)
 
     def end_fold(self, path: str) -> FileAccessEvent | None:
         # ai: review docstring
