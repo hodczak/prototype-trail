@@ -183,11 +183,6 @@ class TestConsumer:
 class TestLinks:
     """An event about a symlink is not an event about the file it points to."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='data.csv is logged as created',
-    )
     def test_a_new_link_is_not_a_new_file(self, root: Path) -> None:
         (root / 'data.csv').touch()
         _, events = record_and_return_events(
@@ -196,11 +191,6 @@ class TestLinks:
         )
         assert events == []
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='data.csv is logged as deleted',
-    )
     def test_updating_a_link_does_not_delete_its_target(self, root: Path) -> None:
         latest = root / 'latest.csv'
         (root / 'data.csv').touch()
@@ -214,11 +204,6 @@ class TestLinks:
         _, events = record_and_return_events(root, update_link)
         assert events == []
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='the move is lost, and data.csv is tracked twice',
-    )
     def test_a_folder_moved_and_replaced_by_a_link_is_moved(self, root: Path) -> None:
         folder = root / 'data'
         folder.mkdir()
@@ -241,7 +226,6 @@ class TestLinks:
         assert folder / 'data.csv' not in trail.assets.path2entry
         assert root / 'archive' / 'data.csv' in trail.assets.path2entry
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason='nothing is logged')
     def test_a_file_moved_away_and_replaced_by_a_link_is_deleted(
             self,
             root: Path,

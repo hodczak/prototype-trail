@@ -16,6 +16,19 @@ def normalize_id(identifier: str | int) -> str:
     return UUID(hex=identifier).hex
 
 
+def resolve_parent(path: PathLike) -> Path:
+    # ai: review docstring
+    """
+    Return an absolute path whose parent is resolved and whose last name is kept.
+
+    For a symlink, this is the path of the link. `Path.resolve` returns the path of its target. A
+    filesystem event about a link says nothing about the target.
+    """
+    path = Path(path).expanduser()
+    out = path.parent.resolve() / path.name
+    return out
+
+
 def json_line(record: dict[str, object]) -> str:
     # ai: review docstring
     """

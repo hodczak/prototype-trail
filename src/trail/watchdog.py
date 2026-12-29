@@ -34,6 +34,7 @@ from trail.event import (
 from trail.node import Node
 from trail.offtrail import decide as offtrail_decision
 from trail.session import Session
+from trail.util import resolve_parent
 
 if TYPE_CHECKING:
     from watchdog.observers.api import BaseObserver, ObservedWatch
@@ -1333,7 +1334,7 @@ class WatchdogSession(Session):
         # a file from an offtrailed path is registered first, and its move is logged after
         if (
             event.event_type == "moved"
-            and trail.entries.is_offtrailed(Path(event.src_path).resolve())
+            and trail.entries.is_offtrailed(resolve_parent(event.src_path))
         ):
             event.apply(trail)
         return False
@@ -1356,7 +1357,8 @@ class WatchdogSession(Session):
           of its `.shp`. So is a rename of such a part into place. See `_shapefile`.
         - Any other event on a tracked file is folded, as is a creation. The session of a new file
           decides whether `.ontrail` takes it when it ends.
-        - A creation of Trail metadata, or of a path in `trail.entries.offtrailed`, is dropped.
+        - A creation of Trail metadata, or of a path in `trail.entries.offtrailed`, is dropped. So
+          is a creation of a symlink.
         - Any other event on an untracked file that no session holds is dropped.
 
         Returns:
@@ -1364,7 +1366,7 @@ class WatchdogSession(Session):
         """
         trail = self._trail
         event_type = event.event_type
-        source = Path(event.src_path).resolve()
+        source = resolve_parent(event.src_path)
         if event_type in ('moved', 'deleted'):
             self.end_fold(str(source))
             if (
@@ -1372,11 +1374,11 @@ class WatchdogSession(Session):
                 or not event.dest_path
             ):
                 return False
-            destination = Path(event.dest_path).resolve()
+            destination = resolve_parent(event.dest_path)
             self.end_fold(str(destination))
-            replaced = trail.assets.get(destination)
+            replaced = trail.assets.path2entry.get(destination)
             if (
-                trail.assets.get(source) is None
+                trail.assets.path2entry.get(source) is None
                 and replaced is not None
                 and not replaced.is_directory
             ):
@@ -1390,7 +1392,7 @@ class WatchdogSession(Session):
             # a part renamed into place rewrites its shapefile
             shapefile = self._shapefile(destination)
             if (
-                trail.assets.get(source) is None
+                trail.assets.path2entry.get(source) is None
                 and shapefile is not None
             ):
                 self._add_fold(str(shapefile), 'replaced', at)
@@ -1398,6 +1400,12 @@ class WatchdogSession(Session):
             return False
         if event_type not in FOLDED:
             return False
+        # a new link is not a new file, even where a tracked file was
+        if (
+            event_type == 'created'
+            and source.is_symlink()
+        ):
+            return True
         # a part's events belong to the session of its .shp
         shapefile = self._shapefile(source)
         if shapefile is not None:
@@ -1412,7 +1420,7 @@ class WatchdogSession(Session):
                 or trail.entries.is_metadata(source)
             ):
                 return True
-            asset = trail.assets.get(source)
+            asset = trail.assets.path2entry.get(source)
             if (
                 asset is None
                 and event_type != 'created'
@@ -1465,7 +1473,7 @@ class WatchdogSession(Session):
         written. Any other path gets None.
         """
         if (
-            self._trail.assets.get(path) is not None
+            self._trail.assets.path2entry.get(path) is not None
             or path.suffix.lower() not in SHAPEFILE_PARTS
         ):
             return None
@@ -1478,7 +1486,7 @@ class WatchdogSession(Session):
         ):
             shp = upper
         if (
-            self._trail.assets.get(shp) is not None
+            self._trail.assets.path2entry.get(shp) is not None
             or str(shp) in self.folds
         ):
             return shp
@@ -1543,13 +1551,13 @@ class WatchdogSession(Session):
             return None
         trail = self._trail
         source = Path(path)
-        asset = trail.assets.get(source)
+        asset = trail.assets.path2entry.get(source)
         if asset is None:
             if not fold.is_created:
                 return None
             with suppress(FileNotFoundError):
                 trail.assets.scan(source)
-            asset = trail.assets.get(source)
+            asset = trail.assets.path2entry.get(source)
             if asset is None:
                 return None
         if asset.is_directory:
@@ -1678,7 +1686,7 @@ class WatchdogSession(Session):
         are logged before the event. An access opened after the event is left open.
         """
         trail = self._trail
-        source = Path(event.src_path).resolve()
+        source = resolve_parent(event.src_path)
         # taken before the event is applied, which blanks an offtrailed path
         destination = None
         if event.event_type == "created":
@@ -1699,7 +1707,7 @@ class WatchdogSession(Session):
                 event.event_type == "moved"
                 and event.dest_path
         ):
-            destination = Path(event.dest_path).resolve()
+            destination = resolve_parent(event.dest_path)
         entry = event.apply(trail)
         if event.event_type == "deleted":
             self.reconcile()

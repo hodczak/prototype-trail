@@ -19,7 +19,7 @@ from trail.asset import Asset, DirAsset
 from trail.collection import Collection
 from trail.details import Detailed
 from trail.node import Node
-from trail.util import json_line, normalize_id, replace_text
+from trail.util import json_line, normalize_id, replace_text, resolve_parent
 
 if TYPE_CHECKING:
     from trail.dir import Dir
@@ -566,14 +566,14 @@ class WatchdogEvent(Event):
         if self.event_type not in EVENT_TYPES:
             return None
         entries = trail.entries
-        source = Path(self.src_path).expanduser().resolve()
+        source = resolve_parent(self.src_path)
         destination = None
         is_move = (
             self.event_type == "moved"
             and bool(self.dest_path)
         )
         if is_move:
-            destination = Path(self.dest_path).expanduser().resolve()
+            destination = resolve_parent(self.dest_path)
             if entries.is_offtrailed(source, self.is_directory):
                 source = None
             if entries.is_offtrailed(destination, self.is_directory):
@@ -615,7 +615,7 @@ class WatchdogEvent(Event):
 
         That is the asset at its source or destination, or the Dir there for a directory event. An
         entry of the wrong kind, such as a file for a directory event, is skipped. So is a Dir for a
-        move, since `DirMovedEvent` records it.
+        move, since `DirMovedEvent` records it. A symlink has no entry, even if its target has one.
         """
         collections = [trail.assets]
         if (
@@ -627,7 +627,7 @@ class WatchdogEvent(Event):
             for path in (source, destination):
                 if path is None:
                     continue
-                entry = collection.get(path)
+                entry = collection.path2entry.get(path)
                 if (
                     entry is not None
                     and entry.is_directory == self.is_directory
