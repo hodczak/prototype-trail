@@ -48,7 +48,7 @@ class Feed(Node):
         shows its position in the log, not in this batch.
 
         Thursday 01 October 2026
-        0. AddAssetEvent
+        0. OnTrailAssetEvent
             id: 7960adcac6b04dbb98cf1ed8562f7d6f
         """
         selected = None

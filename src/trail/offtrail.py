@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Final
 
 from pathspec import PathSpec
 
-from trail.event import RemoveAssetEvent
+from trail.event import OffTrailAssetEvent
 from trail.rule import Rule, Rules
 from trail.util import PathLike
 
@@ -102,7 +102,7 @@ class OffTrail(Rules):
     def __call__(self, *paths: PathLike) -> Asset | list[Asset]:
         """
         Stop tracking each path. Each removal is logged, and the path goes into
-        `trail.entries.untracked`, so `.ontrail` does not take it again. One path returns its
+        `trail.entries.offtrailed`, so `.ontrail` does not take it again. One path returns its
         asset. Several paths, or a path that is not tracked, return a list.
         """
         trail = self._trail
@@ -112,25 +112,25 @@ class OffTrail(Rules):
             .resolve()
             for path in paths
         )
-        untracked = []
+        offtrailed = []
         for path in requested:
             asset = trail.assets.get(path)
             if asset is None:
                 continue
-            event = RemoveAssetEvent(path=str(path))
+            event = OffTrailAssetEvent(path=str(path))
             result = event.apply(trail)
             if result is not None:
                 trail.events.append(event)
-                untracked.append(result)
+                offtrailed.append(result)
                 # a Dir may be named at the path the directory asset held
                 if result.is_directory:
                     trail.dirs.refresh()
-        if untracked:
+        if offtrailed:
             trail.watchdog.session.reconcile()
-        if len(paths) == 1 and untracked:
-            out = untracked[0]
+        if len(paths) == 1 and offtrailed:
+            out = offtrailed[0]
             return out
-        return untracked
+        return offtrailed
 
     def default(self) -> None:
         """

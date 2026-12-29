@@ -189,16 +189,16 @@ class Event(Detailed):
 
 
 @dataclass(kw_only=True, slots=True, repr=False)
-class AddAssetEvent(Event):
+class OnTrailAssetEvent(Event):
     """
-    A resource being tracked. The size and mtime recorded here are the baseline for later comparison
-    with the filesystem. They are sampled once and not refreshed on replay. `rule` is the line of
-    `.ontrail` that took the resource, or None if it was tracked explicitly.
+    A resource being ontrailed. The size and mtime recorded here are the baseline for later
+    comparison with the filesystem. They are sampled once and not refreshed on replay. `rule` is
+    the line of `.ontrail` that took the resource, or None if it was tracked explicitly.
 
     >>> trail: Trail
     >>> trail.events.select[2:3]
     Events (1)
-        0. AddAssetEvent
+        0. OnTrailAssetEvent
             id: f9b785f599e641ad8781eb615898eeef
             timestamp: 02:48:26.945
             path: /tmp/tmpp_bl05lq/new.csv
@@ -222,7 +222,7 @@ class AddAssetEvent(Event):
     ) -> Asset:
         """
         Track the asset at `path` and return it. Unless this is a replay, its size and
-        mtime are recorded as the baseline. The path leaves `trail.entries.untracked`.
+        mtime are recorded as the baseline. The path leaves `trail.entries.offtrailed`.
         """
         if replay:
             asset = self.entry
@@ -236,7 +236,7 @@ class AddAssetEvent(Event):
         self.is_directory = asset.is_directory
         if not replay:
             self._stat(asset)
-        trail.entries.untracked.discard(asset.path)
+        trail.entries.offtrailed.discard(asset.path)
         return asset
 
     def _stat(self, asset: Asset) -> None:
@@ -254,15 +254,15 @@ class AddAssetEvent(Event):
 
 
 @dataclass(kw_only=True, slots=True, repr=False)
-class RemoveAssetEvent(Event):
+class OffTrailAssetEvent(Event):
     """
-    An asset being untracked. Its path is added to `trail.entries.untracked`, so `.ontrail` does
+    An asset being offtrailed. Its path is added to `trail.entries.offtrailed`, so `.ontrail` does
     not take it again.
 
     >>> trail: Trail
     >>> trail.events.select[-1:]
     Events (1)
-        0. RemoveAssetEvent
+        0. OffTrailAssetEvent
             id: 730d5f59b035476e85cc1848e9b0f984
             timestamp: 06:39:38.089
             path: /tmp/tmpp_bl05lq/later.csv
@@ -289,12 +289,12 @@ class RemoveAssetEvent(Event):
             return None
         self.entry = asset
         asset._unregister()
-        trail.entries.untracked.add(asset.path)
+        trail.entries.offtrailed.add(asset.path)
         return asset
 
 
 @dataclass(kw_only=True, slots=True, repr=False)
-class AddDirEvent(Event):
+class OnTrailDirEvent(Event):
     """
     A directory becoming a Dir, since a rule of `.ontrail` names it. `rule` is the first rule
     that names it. The Dir's root and scopes are not logged, since `.ontrail` holds them.
@@ -302,7 +302,7 @@ class AddDirEvent(Event):
     >>> trail: Trail
     >>> trail.events.select[:1]
     Events (1)
-        0. AddDirEvent
+        0. OnTrailDirEvent
             id: 8e6ec01dffaa4fb9871f91f882164169
             timestamp: 02:48:26.945
             path: /tmp/tmpp_bl05lq
@@ -325,22 +325,23 @@ class AddDirEvent(Event):
         """
         directory = self.entry
         if directory is None:
-            raise ValueError("An AddDirEvent is applied with its Dir already set")
+            raise ValueError("An OnTrailDirEvent is applied with its Dir already set")
         directory._register()
         return directory
 
 
 @dataclass(kw_only=True, slots=True, repr=False)
-class RemoveDirEvent(Event):
+class OffTrailDirEvent(Event):
     """
     A Dir that no rule of `.ontrail` names any more. Its ID stays in the log, with its history.
+    It does not mean that `.offtrail` excludes the directory.
 
     >>> trail: Trail
     >>> trail.ontrail.remove('raw/')
     ['raw/']
     >>> trail.events.select[-1:]
     Events (1)
-        0. RemoveDirEvent
+        0. OffTrailDirEvent
             id: cf4ed22269d046fdb6bdd96dae49580a
             timestamp: 02:48:26.947
             path: /tmp/tmpp_bl05lq/raw
@@ -429,7 +430,7 @@ class WatchdogEvent(Event):
             if path is None:
                 continue
             if (
-                path in trail.entries.untracked
+                path in trail.entries.offtrailed
                 or trail.entries.is_metadata(path)
             ):
                 return None
@@ -477,7 +478,7 @@ class WatchdogEvent(Event):
 
 
 @dataclass(kw_only=True, slots=True, repr=False)
-class DirectoryAccessEvent(WatchdogEvent):
+class DirAssetAccessEvent(WatchdogEvent):
     """
     One access to a dirasset. It covers what happened inside the dirasset from `started` to its last
     event, which is its `timestamp`. It is inferred from many filesystem events, so it is always
@@ -488,7 +489,7 @@ class DirectoryAccessEvent(WatchdogEvent):
     >>> trail: Trail
     >>> trail.events.select[-1:]
     Events (1)
-        0. DirectoryAccessEvent
+        0. DirAssetAccessEvent
             id: 213069170ab24755b733578c438c0a93
             timestamp: 21:24:58.104
             src_path: /tmp/tmp69jvvrsu/cube.zarr
@@ -601,7 +602,7 @@ class JSONL(Node):
     ) -> Entry:
         """
         Returns an entry for the first surviving record about its id.
-        - An AddDirEvent makes a Dir.
+        - An OnTrailDirEvent makes a Dir.
         - A record about a directory makes a DirAsset.
         - Any other record makes an Asset.
         """
@@ -615,7 +616,7 @@ class JSONL(Node):
             path = Path(record["path"])
         if (
             record.get('entry_type') == 'Dir'
-            or record['cls'] in (AddDirEvent.__name__, RemoveDirEvent.__name__)
+            or record['cls'] in (OnTrailDirEvent.__name__, OffTrailDirEvent.__name__)
         ):
             entry = Dir(path=path, id=identifier)
             entry._parent = trail.dirs
@@ -804,12 +805,12 @@ class Events(Collection[str, Event]):
     >>> trail: Trail
     >>> trail.events.select[1:3]
     Events (2)
-        0. AddDirEvent
+        0. OnTrailDirEvent
             id: 55d70cabf19f44b286114704794b1805
             timestamp: 02:48:26.945
             path: /tmp/tmpp_bl05lq/data
             rule: data/*.png
-        1. AddAssetEvent
+        1. OnTrailAssetEvent
             id: f9b785f599e641ad8781eb615898eeef
             timestamp: 02:48:26.945
             path: /tmp/tmpp_bl05lq/new.csv

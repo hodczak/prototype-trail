@@ -74,13 +74,13 @@ class TestEntries:
             csv = root / 'new.csv'
             trail = Trail(root)
             trail.offtrail(csv)
-            assert csv in trail.entries.untracked
+            assert csv in trail.entries.offtrailed
             restored = Trail(root)
-            assert csv in restored.entries.untracked
+            assert csv in restored.entries.offtrailed
             assert csv not in restored.assets
             # tracked again, the path is no longer offtrailed
             restored.ontrail(csv)
-            assert csv not in restored.entries.untracked
+            assert csv not in restored.entries.offtrailed
 
     def test_metadata_is_the_trail_directory_and_the_files_of_rules(self) -> None:
         with self.project_with_data_folder_and_new_csv() as root:

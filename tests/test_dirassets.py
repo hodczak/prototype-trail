@@ -10,7 +10,7 @@ import pytest
 
 from trail import Trail
 from trail.asset import EVERYTHING, Asset, DirAsset
-from trail.event import AddAssetEvent, Event, RemoveAssetEvent
+from trail.event import Event, OffTrailAssetEvent, OnTrailAssetEvent
 
 # the temporary name zarr writes a key to before renaming it into place
 PARTIAL = '.0123456789abcdef0123456789abcdef.partial'
@@ -65,7 +65,7 @@ class TestDirAssets:
             assert added == expected
             events: list[Event] = list(trail.events)
             assert all(
-                isinstance(event, AddAssetEvent)
+                isinstance(event, OnTrailAssetEvent)
                 for event in events
             )
             rules = [
@@ -219,11 +219,11 @@ class TestDirAssets:
                 trail.ontrail(table)
             assert table / 'part-0.csv' not in trail.assets
             assert trail.assets[root / 'dataset.csv'] is outside
-            removal: RemoveAssetEvent = trail.events.select[-2]
-            addition: AddAssetEvent = trail.events.select[-1]
-            assert isinstance(removal, RemoveAssetEvent)
+            removal: OffTrailAssetEvent = trail.events.select[-2]
+            addition: OnTrailAssetEvent = trail.events.select[-1]
+            assert isinstance(removal, OffTrailAssetEvent)
             assert removal.entry is part
-            assert isinstance(addition, AddAssetEvent)
+            assert isinstance(addition, OnTrailAssetEvent)
             assert addition.path == str(table)
 
     def test_the_project_directory_cannot_be_tracked_whole(self) -> None:

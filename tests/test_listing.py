@@ -17,7 +17,7 @@ from trail.asset import Asset
 from trail.cli import main
 from trail.cli.console import Console
 from trail.dir import Dir
-from trail.event import AddAssetEvent
+from trail.event import OnTrailAssetEvent
 from trail.trail import Trail
 
 
@@ -98,7 +98,7 @@ class TestListing:
     def test_every_term_names_its_field(self) -> None:
         with self.console_tracking_csvs_and_folder() as console:
             trail = console._trail
-            event: AddAssetEvent = trail.events.select[1]
+            event: OnTrailAssetEvent = trail.events.select[1]
             asset: Asset = trail.assets[console.root / "c.csv"]
             assert self.listed_positions(
                 self.submit_for_output(console, f"events id={event.id}"),
@@ -142,7 +142,7 @@ class TestListing:
             assert len(console._trail.dirs) == 2
             data: Dir = console._trail.dirs[root / "data"]
             written = self.submit_for_output(console, f"events entry={data.id}")
-            assert "AddDirEvent" in written
+            assert "OnTrailDirEvent" in written
             assert "rule: data/*.csv" in written
 
     def test_a_listing_completes_the_fields_its_records_hold(self) -> None:
@@ -320,7 +320,7 @@ class TestListing:
             (console.root / "d.csv").write_text("d\n", encoding="utf-8")
             # the feed's cursor was left beyond a log that had shrunk under it
             written = self.submit_for_output(console, "ontrail d.csv")
-            assert "AddAssetEvent" in written, written
+            assert "OnTrailAssetEvent" in written, written
             assert len(trail.events) == 1
 
     def test_clear_discards_the_whole_record(self) -> None:
@@ -502,7 +502,7 @@ class TestCliSubcommands:
                 with redirect_stdout(stdout_buffer):
                     code = main(["ontrail", "file.csv"])
                 assert code == 0
-                assert "tracked: file.csv" in stdout_buffer.getvalue()
+                assert "ontrailed: file.csv" in stdout_buffer.getvalue()
                 assert project / "file.csv" in Trail(project).assets
 
                 # already tracked
@@ -517,7 +517,7 @@ class TestCliSubcommands:
                 with redirect_stdout(stdout_buffer):
                     code = main(["offtrail", "file.csv"])
                 assert code == 0
-                assert "untracked: file.csv" in stdout_buffer.getvalue()
+                assert "offtrailed: file.csv" in stdout_buffer.getvalue()
                 assert project / "file.csv" not in Trail(project).assets
 
                 # show offtrail rules

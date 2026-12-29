@@ -21,7 +21,7 @@ from prompt_toolkit.output import DummyOutput
 from trail import Trail, fmt
 from trail.asset import DirAsset
 from trail.cli.console import Console
-from trail.event import OPS, DirectoryAccessEvent, Event, RemoveAssetEvent, WatchdogEvent
+from trail.event import OPS, DirAssetAccessEvent, Event, OffTrailAssetEvent, WatchdogEvent
 from trail.watchdog import WatchdogSession
 
 from .playground import Playground, ZarrV3
@@ -43,7 +43,7 @@ class LoopThatIgnoresWakeups:
         """Ignore the wakeup. The tests call `consume` themselves."""
 
 
-class TestDirectoryAccessEvent:
+class TestDirAssetAccessEvent:
     """One access to a dirasset, as the log, a reload and the feed hold it."""
 
     @staticmethod
@@ -61,13 +61,13 @@ class TestDirectoryAccessEvent:
             yield trail, asset
 
     @staticmethod
-    def build_unlogged_access_event(asset: DirAsset) -> DirectoryAccessEvent:
+    def build_unlogged_access_event(asset: DirAsset) -> DirAssetAccessEvent:
         """Build an event for one open and 72 writes over 242 ms. It is not logged."""
         ended = datetime.now(UTC)
         count = dict.fromkeys(OPS, 0)
         count['opened'] = 1
         count['modified'] = 72
-        event = DirectoryAccessEvent(
+        event = DirAssetAccessEvent(
             src_path=str(asset.path),
             event_type='modified',
             timestamp=ended,
@@ -79,11 +79,11 @@ class TestDirectoryAccessEvent:
 
     def test_an_access_survives_a_reload(self) -> None:
         with self.trail_with_tracked_zarr_cube() as (trail, asset):
-            event: DirectoryAccessEvent = self.build_unlogged_access_event(asset)
+            event: DirAssetAccessEvent = self.build_unlogged_access_event(asset)
             assert event.apply(trail) is asset
             restored = Trail(trail.dir)
             replayed = restored.events[event.id]
-            assert isinstance(replayed, DirectoryAccessEvent)
+            assert isinstance(replayed, DirAssetAccessEvent)
             assert replayed.entry is restored.assets[asset.id]
             assert replayed.started == event.started
             assert replayed.timestamp == event.timestamp
@@ -94,7 +94,7 @@ class TestDirectoryAccessEvent:
 
     def test_an_access_is_one_line_of_the_log(self) -> None:
         with self.trail_with_tracked_zarr_cube() as (trail, asset):
-            event: DirectoryAccessEvent = self.build_unlogged_access_event(asset)
+            event: DirAssetAccessEvent = self.build_unlogged_access_event(asset)
             event.apply(trail)
             lines = trail.events.jsonl.path.read_text(encoding='utf-8').splitlines()
             record = json.loads(lines[-1])
@@ -110,7 +110,7 @@ class TestDirectoryAccessEvent:
                 'is_synthetic': True,
                 'started': event.started.isoformat(),
                 'count': {'opened': 1, 'created': 0, 'modified': 72, 'moved': 0, 'deleted': 0},
-                'cls': 'DirectoryAccessEvent',
+                'cls': 'DirAssetAccessEvent',
                 'entry': asset.id,
                 'entry_type': 'DirAsset',
             }
@@ -121,7 +121,7 @@ class TestDirectoryAccessEvent:
             pipe = stack.enter_context(create_pipe_input())
             stack.enter_context(create_app_session(input=pipe, output=DummyOutput()))
             console = Console(trail, asset.directory)
-            event: DirectoryAccessEvent = self.build_unlogged_access_event(asset)
+            event: DirAssetAccessEvent = self.build_unlogged_access_event(asset)
             event.apply(trail)
             with redirect_stdout(io.StringIO()):
                 console.run.drain()
@@ -132,7 +132,7 @@ class TestDirectoryAccessEvent:
                 )
                 for row in console.feed.rows
             ]
-            assert '1. DirectoryAccessEvent' in rows
+            assert '1. DirAssetAccessEvent' in rows
             assert '    src_path: cube.zarr' in rows
             assert '    event_type: modified' in rows
             assert f'    started: {fmt.clock(event.started)}' in rows
@@ -143,10 +143,10 @@ class TestDirectoryAccessEvent:
 
     def test_cls_finds_accesses_and_their_base(self) -> None:
         with self.trail_with_tracked_zarr_cube() as (trail, asset):
-            event: DirectoryAccessEvent = self.build_unlogged_access_event(asset)
+            event: DirAssetAccessEvent = self.build_unlogged_access_event(asset)
             event.apply(trail)
             events = trail.events
-            assert list(events.select('cls=DirectoryAccessEvent')) == [event]
+            assert list(events.select('cls=DirAssetAccessEvent')) == [event]
             assert list(events.select('cls=WatchdogEvent')) == [event]
             assert len(events.select('cls=Event')) == 2
             assert list(events.select('event_type=modified')) == [event]
@@ -178,12 +178,12 @@ class TestAccesses:
                 session.close()
 
     @staticmethod
-    def directory_accesses(trail: Trail) -> list[DirectoryAccessEvent]:
+    def directory_accesses(trail: Trail) -> list[DirAssetAccessEvent]:
         """The dirasset accesses in the log, oldest first."""
         return [
             event
             for event in trail.events
-            if isinstance(event, DirectoryAccessEvent)
+            if isinstance(event, DirAssetAccessEvent)
         ]
 
     def test_an_access_is_recorded_once(self) -> None:
@@ -297,12 +297,12 @@ class TestAccessesWatched:
                 await asyncio.sleep(0.01)
 
     @staticmethod
-    def directory_accesses_after(trail: Trail, previous: int = 0) -> list[DirectoryAccessEvent]:
+    def directory_accesses_after(trail: Trail, previous: int = 0) -> list[DirAssetAccessEvent]:
         """The dirasset accesses logged after the first `previous` events."""
         return [
             event
             for event in trail.events.select[previous:]
-            if isinstance(event, DirectoryAccessEvent)
+            if isinstance(event, DirAssetAccessEvent)
         ]
 
     @staticmethod
@@ -468,11 +468,11 @@ class TestAccessesWatched:
                     playground.zarr_store.write_files('arr/c/0/0')
                     await self.wait_until(lambda: asset.access.seen is not None)
                     trail.offtrail(asset.path)
-                    access: DirectoryAccessEvent = trail.events.select[-2]
-                    removal: RemoveAssetEvent = trail.events.select[-1]
-                    assert isinstance(access, DirectoryAccessEvent)
+                    access: DirAssetAccessEvent = trail.events.select[-2]
+                    removal: OffTrailAssetEvent = trail.events.select[-1]
+                    assert isinstance(access, DirAssetAccessEvent)
                     assert access.entry is asset
-                    assert isinstance(removal, RemoveAssetEvent)
+                    assert isinstance(removal, OffTrailAssetEvent)
                     assert removal.entry is asset
 
             asyncio.run(run())
@@ -558,7 +558,7 @@ class TestLifecycle:
         """Name each event: `access`, the watchdog event type, or the class name."""
         out = []
         for event in events:
-            if isinstance(event, DirectoryAccessEvent):
+            if isinstance(event, DirAssetAccessEvent):
                 out.append('access')
             elif isinstance(event, WatchdogEvent):
                 out.append(event.event_type)
@@ -813,13 +813,13 @@ class TestConsole:
                 )
                 for row in console.feed.rows
             ]
-            assert '1. DirectoryAccessEvent' in rows
+            assert '1. DirAssetAccessEvent' in rows
             assert '    event_type: modified' in rows
 
 
 if __name__ == "__main__":
     suite_types = (
-        TestDirectoryAccessEvent,
+        TestDirAssetAccessEvent,
         TestAccesses,
         TestAccessesWatched,
         TestLifecycle,

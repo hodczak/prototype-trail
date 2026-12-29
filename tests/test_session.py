@@ -15,7 +15,7 @@ from watchdog.events import FileModifiedEvent, FileOpenedEvent
 
 from trail import Trail
 from trail.asset import Asset
-from trail.event import AddAssetEvent, Event, WatchdogEvent
+from trail.event import Event, OnTrailAssetEvent, WatchdogEvent
 from trail.watchdog import Arrival
 
 
@@ -328,9 +328,9 @@ class TestSession:
                 thread = threading.Thread(target=trail.ontrail, args=(csv,))
                 thread.start()
                 event = await asyncio.wait_for(waiting, 1)
-                assert isinstance(event, AddAssetEvent)
+                assert isinstance(event, OnTrailAssetEvent)
                 thread.join()
-                assert isinstance(event, AddAssetEvent)
+                assert isinstance(event, OnTrailAssetEvent)
                 assert event.entry is trail.assets[csv]
 
             asyncio.run(run())

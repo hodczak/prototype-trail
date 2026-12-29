@@ -8,7 +8,7 @@ import pytest
 
 from trail import Trail
 from trail.asset import Asset
-from trail.event import AddAssetEvent
+from trail.event import OnTrailAssetEvent
 from trail.jupyter.event import JupyterEvent
 from trail.jupyter.message import Message
 from trail.jupyter.server import JSON, Secret, Server
@@ -87,7 +87,7 @@ def test_new_matching_map_is_registered_before_its_event(
     path = trail.dir.parent / 'new.jGIS'
     path.write_text('{}', encoding='utf-8')
     message = receive_and_record(server, map_event_json(path=path.name))
-    assert isinstance(trail.events.select[-2], AddAssetEvent)
+    assert isinstance(trail.events.select[-2], OnTrailAssetEvent)
     event = trail.events[message.event.id]
     assert isinstance(event, JupyterEvent)
     assert event.entry is trail.assets[path]
