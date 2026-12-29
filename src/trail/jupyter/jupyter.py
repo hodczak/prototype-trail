@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,6 +28,12 @@ class Jupyter(Node):
     def __init__(self, parent: Trail) -> None:
         """Create the session owned by this instance."""
         super().__init__(parent)
+        # runtime files of the servers on this machine
+        self.runtime_files = RuntimeFiles()
+        # servers added with `connect`, by URL
+        self.manual: dict[str, ServerInfo] = {}
+        # URLs passed to `disconnect`. Trail ignores these servers until `connect` is called
+        self.disconnected: set[str] = set()
         # session that listens to the servers
         self._session = JupyterSession(self)
 
@@ -42,24 +47,6 @@ class Jupyter(Node):
         """Close the current session and replace it with a fresh one."""
         self._session.close()
         self._session = JupyterSession(self)
-
-    @cached_property
-    def runtime_files(self) -> RuntimeFiles:
-        """Runtime files of the servers on this machine."""
-        out = RuntimeFiles()
-        return out
-
-    @cached_property
-    def manual(self) -> dict[str, ServerInfo]:
-        """Servers added with `connect`, by URL."""
-        out = {}
-        return out
-
-    @cached_property
-    def disconnected(self) -> set[str]:
-        """URLs passed to `disconnect`. Trail ignores these servers until `connect` is called."""
-        out = set()
-        return out
 
     def connect(
             self,

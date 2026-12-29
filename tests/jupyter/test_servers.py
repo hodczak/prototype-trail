@@ -108,8 +108,21 @@ def test_stale_process_and_deleted_file_stop_a_server(
     assert server.state == 'stopped'
     path.unlink()
     servers.refresh()
-    assert server.is_stopped
+    assert not server.is_running
     # no: title claims too much; does not actually test deleting a live server
+
+
+def test_a_live_server_is_not_running_once_its_runtime_file_is_gone(
+        trail: Trail,
+        tmp_path: Path,
+) -> None:
+    files = trail.jupyter.runtime_files
+    path = write_server_runtime_file(files.directory, tmp_path)
+    files.refresh()
+    info: ServerInfo = files[path]
+    assert info.is_running
+    path.unlink()
+    assert not info.is_running
 
 
 def test_runtime_restart_on_same_url_replaces_credentials(

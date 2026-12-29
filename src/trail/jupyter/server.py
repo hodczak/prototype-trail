@@ -7,7 +7,6 @@ import ssl
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit, urlunsplit
@@ -19,7 +18,7 @@ from tornado.websocket import websocket_connect
 
 from trail import fmt, log
 from trail.details import Detailed
-from trail.jupyter.message import Message, Messages, SkipReason
+from trail.jupyter.message import DeliveryHistory, Message, MessageQueue, SkipReason
 
 if TYPE_CHECKING:
     from tornado.websocket import WebSocketClientConnection
@@ -129,14 +128,15 @@ class ServerInfo:
         Always True for a server added with `Jupyter.connect`. Trail does not know its process
         ID, since the server can be in a container or on another machine.
 
-        False if the runtime file has no valid PID, the process has exited or is a zombie,
-        or the PID was reused by a process started after the runtime file was written.
+        False if the runtime file is gone or has no valid PID, the process has exited or is a
+        zombie, or the PID was reused by a process started after the runtime file was written.
         """
         if self.path is None:
             return True
         if (
             self.pid is None
             or self.pid <= 0
+            or not self.path.exists()
         ):
             return False
         try:
@@ -271,10 +271,14 @@ class Server(Detailed):
     info: ServerInfo
     # connection state of the feed
     state: State = 'available'
-    # reason for the latest state, or empty
-    last_error: str = ''
+    # reason for the latest state, or None
+    last_error: str | None = None
     # message counts of the feed
     counts: Counts = field(default_factory=Counts)
+    # latest messages from the feed
+    messages: MessageQueue = field(default_factory=MessageQueue, repr=False)
+    # latest deliveries recorded from the feed
+    deliveries: DeliveryHistory = field(default_factory=DeliveryHistory, repr=False)
     # asset of each open map copy, by feed subject. A subject is that copy's client ID
     subject2asset: dict[str, Asset] = field(default_factory=dict, repr=False)
     # task that runs subscribe, or None
@@ -286,37 +290,18 @@ class Server(Detailed):
     # longest wait between reconnects
     reconnect_ceiling_secs: float = 30.0
 
-    @cached_property
-    def messages(self) -> Messages:
-        """The latest messages from the server's feed."""
-        out = Messages(self)
-        return out
-
     @property
     def is_running(self) -> bool:
-        """Whether discovery considers the server process live."""
+        """Whether the server process is alive. See `ServerInfo.is_running`."""
         out = self.info.is_running
-        return out
-
-    @property
-    def is_stopped(self) -> bool:
-        """Whether the runtime file or process is gone."""
-        path = self.info.path
-        out = (
-            path is not None
-            and (
-                not path.exists()
-                or not self.is_running
-            )
-        )
         return out
 
     def headers(self) -> dict[str, str]:
         """Return request headers with authorization when a token is available."""
-        out = {}
         if self.info.token.value:
-            out['Authorization'] = f'token {self.info.token.value}'
-        return out
+            out = {'Authorization': f'token {self.info.token.value}'}
+            return out
+        return {}
 
     @property
     def event_feed_websocket_url(self) -> str:
@@ -351,7 +336,7 @@ class Server(Detailed):
     def fail(
             self,
             state: State,
-            reason: str = '',
+            reason: str | None = None,
     ) -> None:
         """Set the state and reason, and send a notice."""
         if (
@@ -362,12 +347,15 @@ class Server(Detailed):
         logger.debug('Server #%d: %s -> %s %s', self.number, self.state, state, reason)
         self.state = state
         self.last_error = reason
-        self.session._parent.notice(f'jupyter: #{self.number} {state} {reason}'.rstrip())
+        notice = f'jupyter: #{self.number} {state}'
+        if reason is not None:
+            notice = f'{notice} {reason}'
+        self.session._parent.notice(notice)
 
     def close(
             self,
             state: State = 'disconnected',
-            reason: str = '',
+            reason: str | None = None,
     ) -> None:
         """
         Close the feed and set the state, which says why it closed.
@@ -394,7 +382,7 @@ class Server(Detailed):
         delay = self.reconnect_backoff_secs
         while (
             session.is_active
-            and not self.is_stopped
+            and self.is_running
         ):
             self.fail('connecting')
             socket = None
@@ -461,7 +449,7 @@ class Server(Detailed):
                     socket.close()
                 if self.socket is socket:
                     self.socket = None
-            if self.is_stopped:
+            if not self.is_running:
                 break
             self.fail('retrying', 'connection closed')
             logger.debug('Server #%d: connecting again in %g s', self.number, delay)
@@ -476,7 +464,7 @@ class Server(Detailed):
         yield 'url', self.info.url
         yield 'root', self.info.root
         yield 'counts', self.counts
-        if self.last_error:
+        if self.last_error is not None:
             yield 'last_error', self.last_error
 class Servers(Mapping[str, Server]):
     """The Jupyter servers of one session, by normalized URL."""
@@ -543,7 +531,7 @@ class Servers(Mapping[str, Server]):
                 logger.info('Found Jupyter server #%d at %s for %s', self.number, url, info.root)
             if url in jupyter.disconnected:
                 server.close()
-            elif server.is_stopped:
+            elif not server.is_running:
                 server.close('stopped')
             elif (
                 info.is_password_protected

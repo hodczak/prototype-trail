@@ -131,8 +131,10 @@ class Event(Detailed):
 
     @classmethod
     def from_record(
+            # positional-only, since a record has a `cls` key too
             cls,
             /,
+            *,
             trail: Trail,
             resolved_entry: Entry | None = None,
             **record,

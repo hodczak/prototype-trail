@@ -2,18 +2,16 @@ from __future__ import annotations
 
 import json
 import logging
-from collections import OrderedDict
-from collections.abc import Iterator
+from collections import OrderedDict, deque
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any, Literal
-from uuid import uuid4
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any
 
 from trail import fmt, log
 from trail.asset import Asset
-from trail.collection import Collection
 from trail.details import Detailed
 from trail.jupyter.event import JupyterEvent
 
@@ -62,12 +60,10 @@ class Message(Detailed):
     schema: str
     # the payload without its schema id
     data: dict[str, Any] = field(repr=False)
-    # key in Messages
-    id: str = field(default_factory=lambda: uuid4().hex)
-    # absolute path of the file named by the message
-    path: str = ''
-    # why it was skipped, or empty if it was not
-    skip_reason: SkipReason | Literal[''] = ''
+    # absolute path of the file named by the message, or None if it names no usable file
+    path: Path | None = None
+    # why it was skipped, or None if it was not
+    skip_reason: SkipReason | None = None
     # tracked asset of the map file, or None
     asset: Asset | None = field(default=None, repr=False)
     # event this message became part of, or None if the message was skipped
@@ -132,12 +128,11 @@ class Message(Detailed):
                 value = fmt.clock(value)
             elif isinstance(value, JupyterEvent):
                 value = value.id
+            elif isinstance(value, Path):
+                value = str(value)
             elif name == 'server':
                 value = self.server.info.url
-            if (
-                    value is not None
-                    and value != ''
-            ):
+            if value is not None:
                 yield name, value
 
     def record(self) -> None:
@@ -152,7 +147,7 @@ class Message(Detailed):
         except (ValueError, TypeError, KeyError, AttributeError) as error:
             self.skip_reason = SkipReason.INVALID_PAYLOAD
             logger.warning('Could not read a message with %s: %s', self.schema, log.stack(error))
-        if self.skip_reason:
+        if self.skip_reason is not None:
             server.counts.skipped[self.skip_reason] += 1
             logger.debug(
                 'Skipped message #%d from server #%d: %s',
@@ -209,7 +204,7 @@ class Message(Detailed):
         if path is None:
             self.skip_reason = SkipReason.OUTSIDE_ROOT
             return
-        self.path = str(path)
+        self.path = path
         asset = server.subject2asset.get(subject)
         # todo: replace subject links when room IDs are available
         if (
@@ -228,7 +223,7 @@ class Message(Detailed):
         else:
             path = asset.path
         if asset is not None:
-            self.path = str(asset.path)
+            self.path = asset.path
         if (
                 path in trail.entries.offtrailed
                 or trail.entries.is_metadata(path)
@@ -252,13 +247,12 @@ class Message(Detailed):
             trail.assets.scan(path)
             asset = trail.assets.get(path)
         if asset is not None:
-            self.path = str(asset.path)
+            self.path = asset.path
             if subject:
                 server.subject2asset[subject] = asset
         self.asset = asset
 
         # only stream identity identifies a retried delivery across views
-        messages = server.messages
         stream = data.get('stream')
         seq = data.get('seq')
         delivery = None
@@ -269,14 +263,14 @@ class Message(Detailed):
                 and seq >= 0
         ):
             delivery = (stream, seq)
-            if delivery in messages.deliveries:
+            if delivery in server.deliveries:
                 self.skip_reason = SkipReason.DUPLICATE_DELIVERY
                 return
         event_cls = JupyterEvent.registry.get(self.schema)
         fields = dict(
             data=data,
             server=server.info.url,
-            path=self.path,
+            path=str(self.path),
             timestamp=self.timestamp,
         )
         if event_cls is None:
@@ -289,46 +283,43 @@ class Message(Detailed):
         self.event = event
         server.counts.recorded += 1
         if delivery is not None:
-            messages.deliveries[delivery] = None
-            while len(messages.deliveries) > messages.delivery_limit:
-                messages.deliveries.popitem(last=False)
+            server.deliveries.add(delivery)
 
 
-class Messages(Collection[str, Message]):
-    """The latest messages from one server's feed, kept in memory."""
+class MessageQueue(deque[Message]):
+    """The latest messages from one server's feed, oldest first. Drops the oldest when full."""
 
-    # server that sent the messages
-    _parent: Server
-    # most messages kept
-    limit = 1000
-    # most recorded deliveries remembered
-    delivery_limit = 10000
+    def __init__(
+            self,
+            messages: Iterable[Message] = (),
+            maxlen: int | None = 1000,
+    ) -> None:
+        """Hold `messages`, and at most `maxlen` in total."""
+        super().__init__(messages, maxlen)
 
-    def __init__(self, parent: Server) -> None:
-        """Keep the messages and delivery history of one server."""
-        super().__init__(parent)
-        # stream and sequence number of recorded messages, oldest first
-        self.deliveries: OrderedDict[tuple[str, int], None] = OrderedDict()
-
-    @property
-    def types(self) -> list[type[Message]]:
-        """The record type accepted by the collection."""
-        out = [Message]
+    def __repr__(self) -> str:
+        """Show each message and what became of it."""
+        out = fmt.items(type(self).__name__, self)
         return out
 
-    def __setitem__(
-            self,
-            key: str,
-            value: Message,
-    ) -> None:
-        """Hold a message, dropping the oldest beyond the limit."""
-        if key not in self.data:
-            self.ids.append(key)
-        self.data[key] = value
-        while len(self.ids) > self.limit:
-            del self.data[self.ids.pop(0)]
 
-    def __delitem__(self, key: str) -> None:
-        """Remove the message and its key from the arrival order."""
-        del self.data[key]
-        self.ids.remove(key)
+class DeliveryHistory:
+    """The latest deliveries recorded from one server's feed, to recognize a repeated one."""
+
+    # most deliveries remembered
+    limit = 10000
+
+    def __init__(self) -> None:
+        # stream and sequence number of each delivery, oldest first
+        self.data: OrderedDict[tuple[str, int], None] = OrderedDict()
+
+    def __contains__(self, delivery: tuple[str, int]) -> bool:
+        """Whether a delivery was recorded and is still remembered."""
+        is_remembered = delivery in self.data
+        return is_remembered
+
+    def add(self, delivery: tuple[str, int]) -> None:
+        """Remember a delivery, and forget the oldest beyond the limit."""
+        self.data[delivery] = None
+        while len(self.data) > self.limit:
+            self.data.popitem(last=False)

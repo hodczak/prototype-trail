@@ -8,21 +8,21 @@ from typing import Any, ClassVar
 from trail.event import Event
 
 
-def intern(value: Any) -> Any:
+def intern[T](value: T) -> T:
     """Copy nested dictionaries and lists, recursively interning dictionary keys."""
     if isinstance(value, dict):
         out = {
             sys.intern(key): intern(item)
             for key, item in value.items()
         }
-    elif isinstance(value, list):
+        return out
+    if isinstance(value, list):
         out = [
             intern(item)
             for item in value
         ]
-    else:
-        out = value
-    return out
+        return out
+    return value
 
 
 @dataclass(kw_only=True, slots=True, repr=False)
@@ -80,9 +80,9 @@ class JupyterEvent(Event):
         self.data = intern(self.data)
 
     @property
-    def verb(self) -> str:
-        """The action reported by the feed, or an empty string if omitted."""
-        out = self.data.get('verb', '')
+    def verb(self) -> str | None:
+        """The action reported by the feed, or None if omitted."""
+        out = self.data.get('verb')
         return out
 
     def details(self) -> Iterator[tuple[str, object]]:

@@ -10,7 +10,7 @@ from trail import Trail
 from trail.asset import Asset
 from trail.event import OnTrailAssetEvent
 from trail.jupyter.event import JupyterEvent
-from trail.jupyter.message import Message
+from trail.jupyter.message import DeliveryHistory, Message, MessageQueue
 from trail.jupyter.server import Secret, Server, ServerInfo
 
 from .conftest import MAP_SCHEMA, map_event_json, receive_and_record, wait_until
@@ -32,6 +32,18 @@ def test_only_stream_retries_are_deduplicated(
     assert receive_and_record(server, legacy).event is not None
     assert receive_and_record(server, legacy).event is not None
     assert server.counts.recorded == 4
+
+
+def test_delivery_history_forgets_the_oldest_beyond_its_limit(
+        monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(DeliveryHistory, 'limit', 2)
+    history = DeliveryHistory()
+    for seq in range(3):
+        history.add(('stream-a', seq))
+    assert ('stream-a', 0) not in history
+    assert ('stream-a', 2) in history
+    assert len(history.data) == 2
 
 
 @pytest.mark.parametrize('path', ['../map.jGIS', '/map.jGIS', 'drive:map.jGIS', 'a/../../map.jGIS'])
@@ -115,7 +127,7 @@ def test_subject_follows_a_renamed_asset_and_not_a_replacement(
                 map_event_json('activated', path=path.name),
             )
             assert updated.event.entry is asset
-            assert updated.path == str(moved)
+            assert updated.path == moved
             assert trail.assets[path] is not asset
             other: Message | None = receive_and_record(
                 server,
@@ -151,7 +163,7 @@ def test_folder_rename_resolves_stale_paths_from_logged_moves(
                 map_event_json(path='before/map.jGIS', subject='99'),
             )
             assert result.event is not None
-            assert result.path == str(after / 'map.jGIS')
+            assert result.path == after / 'map.jGIS'
             assert result.event.entry is asset
 
     asyncio.run(run())
@@ -182,7 +194,7 @@ def test_stale_path_follows_the_latest_logged_move(
                 server,
                 map_event_json(path=path.name, subject='99'),
             )
-            assert result.path == str(second)
+            assert result.path == second
             assert result.event.entry is trail.assets[second]
             unknown: Message | None = receive_and_record(
                 server,
@@ -204,7 +216,7 @@ def test_symlink_inside_server_can_resolve_into_project(
     server.info = ServerInfo(url=server.info.url, root=root, token=Secret('token'))
     result: Message | None = receive_and_record(server, map_event_json(path='link.jGIS'))
     assert result.event is not None
-    assert result.path == str(tmp_path / 'map.jGIS')
+    assert result.path == tmp_path / 'map.jGIS'
 
 
 def test_unknown_and_bad_messages_do_not_end_the_feed(
@@ -233,7 +245,7 @@ def test_messages_are_bounded_and_keep_arrival_numbers(
         trail: Trail,
         server: Server,
 ) -> None:
-    server.messages.limit = 2
+    server.messages = MessageQueue(maxlen=2)
     for _ in range(4):
         receive_and_record(server, map_event_json())
     assert [
