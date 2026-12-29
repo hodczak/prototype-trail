@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
+import shutil
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 # anything a path can be made from, including any object implementing __fspath__
 PathLike = str | os.PathLike[str] | Path
@@ -12,3 +14,48 @@ def normalize_id(identifier: str | int) -> str:
     if isinstance(identifier, int):
         return UUID(int=identifier).hex
     return UUID(hex=identifier).hex
+
+
+def json_line(record: dict[str, object]) -> str:
+    # ai: review docstring
+    """
+    Return a record as one line of a JSONL file, with its newline.
+
+    Text is kept readable, such as 'é'. A record with a file name that is not UTF-8 is written in
+    ASCII, since only JSON escapes can hold such a name.
+    """
+    out = json.dumps(record, ensure_ascii=False)
+    try:
+        out.encode('utf-8')
+    except UnicodeEncodeError:
+        out = json.dumps(record)
+    out += '\n'
+    return out
+
+
+def replace_text(
+        path: Path,
+        text: str,
+) -> None:
+    # ai: review docstring
+    """
+    Replace the text of a file, or create the file.
+
+    The text is written to a new file beside it, which then takes its place. No crash and no other
+    process finds the file half written. The permissions of the file are kept.
+
+    Args:
+        path:
+            File to replace. Its directory must exist.
+        text:
+            Whole text of the file.
+    """
+    staged = path.with_name(f'{path.name}.{uuid4().hex}.tmp')
+    try:
+        with staged.open('x', encoding='utf-8') as file:
+            file.write(text)
+        if path.exists():
+            shutil.copymode(path, staged)
+        staged.replace(path)
+    finally:
+        staged.unlink(missing_ok=True)

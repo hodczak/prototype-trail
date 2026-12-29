@@ -17,13 +17,13 @@ from trail.asset import Asset, Assets, DirAsset
 from trail.dir import Dirs
 from trail.entries import Entries
 from trail.entry import Entry
-from trail.event import DirMovedEvent, Events, WatchdogEvent
+from trail.event import DirMovedEvent, Events, InitTrailEvent, WatchdogEvent
 from trail.jupyter import Jupyter
 from trail.lock import Lock
 from trail.node import Node
 from trail.offtrail import OffTrail
 from trail.ontrail import OnTrail, Scopes
-from trail.util import PathLike, normalize_id
+from trail.util import PathLike, normalize_id, replace_text
 from trail.watchdog import Watchdog
 
 logger = logging.getLogger(__name__)
@@ -43,22 +43,37 @@ class JSON(Node):
         }
         return out
 
-    def dump(self):
-        """Dump the trail metadata to the JSON file."""
+    def dump(self) -> None:
+        # ai: review docstring
+        """Write the trail metadata to the JSON file, unless the file already holds it."""
         path = self.path
         if path is None:
             return
+        text = json.dumps(self.record)
+        if (
+            path.exists()
+            and path.read_bytes() == text.encode()
+        ):
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w") as f:
-            json.dump(self.record, f)
+        replace_text(path, text)
 
-    def load(self):
-        """Load the trail metadata from the JSON file."""
+    def load(self) -> None:
+        # ai: review docstring
+        """
+        Load the trail metadata from the JSON file.
+
+        A file that is not JSON is ignored and logged. `dump` then writes it again, with the id from
+        the log.
+        """
         path = self.path
         if path is None or not path.exists():
             return
-        with path.open("r") as f:
-            data = json.load(f)
+        try:
+            data = json.loads(path.read_bytes())
+        except ValueError:
+            logger.warning('Ignored %s: not valid JSON', path)
+            return
         trail = self._parent
         for key, value in data.items():
             if key == "id":
@@ -312,8 +327,6 @@ class Trail(Node):
     def _log_init(self) -> None:
         # ai: review docstring
         """Log the start of a new project, with the rules it starts with."""
-        from trail.event import InitTrailEvent
-
         ontrail = [
             str(rule)
             for rule in self.ontrail
@@ -366,8 +379,12 @@ class Trail(Node):
         """
         A UUID4 hex string that identifies the Trail.
 
-        It is computed lazily. This lets `self.json.load()` set it first.
+        It is computed lazily. This lets `self.json.load()` set it first. If the file holds no id,
+        the id is the one the log was started with. A new Trail gets a new one.
         """
+        for event in self.events:
+            if isinstance(event, InitTrailEvent):
+                return event.trail_id
         return uuid4().hex
 
     def _moved(

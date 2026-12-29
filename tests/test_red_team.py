@@ -83,11 +83,6 @@ def record_and_return_events(
 class TestLog:
     """A crash, a full disk or an odd file name must not lock the project or lose its records."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=json.JSONDecodeError,
-        reason='the project cannot be opened again',
-    )
     def test_a_line_cut_off_by_a_crash_is_skipped(
             self,
             root: Path,
@@ -105,11 +100,6 @@ class TestLog:
         assert Trail(root).events.ids == reopened.events.ids
 
     @pytest.mark.skipif(sys.platform != 'linux', reason='only Linux allows such a name')
-    @pytest.mark.xfail(
-        strict=True,
-        raises=UnicodeEncodeError,
-        reason='the project cannot be opened',
-    )
     def test_a_file_name_that_is_not_utf8_is_logged(self, root: Path) -> None:
         path = root / os.fsdecode(b'caf\xe9.csv')
         path.touch()
@@ -119,7 +109,6 @@ class TestLog:
         # other tools can still read the log
         trail.events.jsonl.path.read_text(encoding='utf-8')
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason='the log becomes private (0600)')
     def test_rewriting_the_log_keeps_its_permissions(self, root: Path) -> None:
         trail = Trail(root)
         log = trail.events.jsonl.path
@@ -127,11 +116,6 @@ class TestLog:
         trail.events.clear()
         assert S_IMODE(log.stat().st_mode) == 0o664
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=json.JSONDecodeError,
-        reason='the project cannot be opened again',
-    )
     @pytest.mark.init_record
     def test_an_empty_project_json_is_restored_from_the_log(
             self,
@@ -146,11 +130,6 @@ class TestLog:
         assert reopened.id == trail.id
         assert Trail(root).id == trail.id
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='each open truncates project.json, so a crash or a second process finds it empty',
-    )
     def test_opening_a_project_leaves_project_json_alone(self, root: Path) -> None:
         path = Trail(root).json.path
         os.utime(path, (0, 0))

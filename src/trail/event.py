@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from functools import cached_property
 from itertools import islice
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, ClassVar, Final, Self
 from uuid import uuid4
 
@@ -20,7 +19,7 @@ from trail.asset import Asset, DirAsset
 from trail.collection import Collection
 from trail.details import Detailed
 from trail.node import Node
-from trail.util import normalize_id
+from trail.util import json_line, normalize_id, replace_text
 
 if TYPE_CHECKING:
     from trail.dir import Dir
@@ -916,11 +915,12 @@ class JSONL(Node):
         Replay the log file into the Trail.
 
         Each entry is made from the first record about it, and every record is then applied in
-        order.
+        order. A line that is not JSON is skipped and logged. A crash or a full disk can cut a line
+        off.
 
         Raises:
             ValueError:
-                A line is not JSON, names an unknown event class or repeats an event id.
+                A line names an unknown event class or repeats an event id.
         """
         path = self.path
         trail = self._trail
@@ -928,11 +928,15 @@ class JSONL(Node):
             return
         loaded: dict[str, Event] = {}
         seen: dict[str, Entry] = {}
-        with path.open(encoding="utf-8") as file:
-            for line in file:
+        with path.open("rb") as file:
+            for number, line in enumerate(file, start=1):
                 if not line.strip():
                     continue
-                record = json.loads(line)
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    logger.warning('Skipped %s:%d: not valid JSON', path, number)
+                    continue
                 identifier = record["entry"]
                 entry = None
                 if identifier is not None:
@@ -1004,24 +1008,11 @@ class JSONL(Node):
         if path is None:
             return
         text = "".join(
-            json.dumps(event.to_record(), ensure_ascii=False) + "\n"
+            json_line(event.to_record())
             for event in self._parent
         )
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = None
-        try:
-            with NamedTemporaryFile(
-                mode='w',
-                encoding='utf-8',
-                dir=path.parent,
-                delete=False,
-            ) as file:
-                temporary = Path(file.name)
-                file.write(text)
-            temporary.replace(path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        replace_text(path, text)
         logger.debug('Rewrote %s with %d events', path, len(self._parent))
 
     def append(self, events: Iterable[Event]) -> None:
@@ -1029,7 +1020,7 @@ class JSONL(Node):
         if path is None:
             return
         text = "".join(
-            json.dumps(event.to_record(), ensure_ascii=False) + "\n"
+            json_line(event.to_record())
             for event in events
         )
         if not text:
