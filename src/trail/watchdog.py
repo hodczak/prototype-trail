@@ -18,18 +18,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NamedTuple
 
-from watchdog.events import (
-    DirCreatedEvent,
-    DirDeletedEvent,
-    DirMovedEvent,
-    FileCreatedEvent,
-    FileDeletedEvent,
-    FileModifiedEvent,
-    FileMovedEvent,
-    FileOpenedEvent,
-    FileSystemEvent,
-    FileSystemEventHandler,
-)
+import watchdog.events
 from watchdog.observers import Observer
 
 from trail import fmt
@@ -191,14 +180,14 @@ LIMITS: Final = {
     errno.EMFILE: '; raise fs.inotify.max_user_instances',
 }
 EVENT_FILTER: Final = [
-    FileCreatedEvent,
-    FileModifiedEvent,
-    FileDeletedEvent,
-    FileMovedEvent,
-    FileOpenedEvent,
-    DirCreatedEvent,
-    DirDeletedEvent,
-    DirMovedEvent,
+    watchdog.events.FileCreatedEvent,
+    watchdog.events.FileModifiedEvent,
+    watchdog.events.FileDeletedEvent,
+    watchdog.events.FileMovedEvent,
+    watchdog.events.FileOpenedEvent,
+    watchdog.events.DirCreatedEvent,
+    watchdog.events.DirDeletedEvent,
+    watchdog.events.DirMovedEvent,
 ]
 
 
@@ -222,7 +211,7 @@ class Arrival(NamedTuple):
     """A watchdog event, with the time the observer thread received it, in epoch seconds."""
 
     at: float
-    event: FileSystemEvent
+    event: watchdog.events.FileSystemEvent
 
 
 @dataclass(slots=True, eq=False)
@@ -453,7 +442,7 @@ class Watches(UserDict[Path, bool]):
                 warnings.warn(f"{path} is not watched: {error}{LIMITS.get(error.errno, '')}")
 
 
-class Handler(FileSystemEventHandler):
+class Handler(watchdog.events.FileSystemEventHandler):
     """
     Receives watchdog's events on its observer thread and queues them for the loop. It never
     touches the Trail.
@@ -462,7 +451,7 @@ class Handler(FileSystemEventHandler):
     def __init__(self, session: WatchdogSession) -> None:
         self.session = session
 
-    def on_any_event(self, event: FileSystemEvent) -> None:
+    def on_any_event(self, event: watchdog.events.FileSystemEvent) -> None:
         """Handle one event. An exception is queued for the loop, which raises it as a warning."""
         # one exception would kill watchdog's only dispatcher thread, which serves every watch
         try:
@@ -470,7 +459,7 @@ class Handler(FileSystemEventHandler):
         except Exception as error:  # noqa: BLE001
             self.session.put(error)
 
-    def handle(self, event: FileSystemEvent) -> None:
+    def handle(self, event: watchdog.events.FileSystemEvent) -> None:
         """
         Queue the event with the time it arrived, unless it is counted into a dirasset's access.
         These events are dropped:
@@ -515,7 +504,7 @@ class Handler(FileSystemEventHandler):
 
     def count(
             self,
-            event: FileSystemEvent,
+            event: watchdog.events.FileSystemEvent,
             source: str,
             destination: str,
             at: float,

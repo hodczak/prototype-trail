@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
-from watchdog.events import FileModifiedEvent, FileOpenedEvent
+import watchdog.events
 
 from trail import Trail
 from trail.asset import Asset
@@ -72,7 +72,8 @@ class TestSession:
             session = trail.watchdog.session
             session.prepare(LoopThatCountsWakeups())
             moment = datetime(2026, 1, 2, 3, 4, 5, 678000, UTC)
-            arrival = Arrival(at=moment.timestamp(), event=FileOpenedEvent(str(csv)))
+            opened = watchdog.events.FileOpenedEvent(str(csv))
+            arrival = Arrival(at=moment.timestamp(), event=opened)
             session.put(arrival)
             assert not session.consume()
             event: WatchdogEvent = trail.events.select[-1]
@@ -88,14 +89,14 @@ class TestSession:
             session = trail.watchdog.session
             session.prepare(loop)
             for _ in range(100):
-                session.handler.on_any_event(FileModifiedEvent(str(root / 'a.csv')))
+                session.handler.on_any_event(watchdog.events.FileModifiedEvent(str(root / 'a.csv')))
             assert loop.wakeups == 1
             drained = []
             while (item := session.pop()) is not None:
                 drained.append(item)
             assert len(drained) == 100
             # the wakeup is spent once the queue is found empty, so the next burst gets its own
-            session.handler.on_any_event(FileModifiedEvent(str(root / 'a.csv')))
+            session.handler.on_any_event(watchdog.events.FileModifiedEvent(str(root / 'a.csv')))
             assert loop.wakeups == 2
 
     @pytest.mark.parametrize('offtrail', ['', '.*\n!.dot/\n'])
