@@ -12,7 +12,7 @@ from trail.cli.render import Renderer
 from trail.jupyter.kernels import Kernels, _Kernel
 from trail.jupyter.message import Message
 from trail.jupyter.notebook import ExecutionEvent, KernelSessionEvent
-from trail.jupyter.server import Server
+from trail.jupyter.server import Secret, Server, ServerInfo
 
 from .conftest import receive_and_record
 
@@ -382,3 +382,163 @@ def test_history_recovers_the_inputs_trail_missed(
     again.history = 'H2'
     later._receive(again, kernel_history_reply_json('H2', entries))
     assert len(reopened.events.select('cls=ExecutionEvent verb=recovered')) == 2
+
+
+def run_code_in_kernel(
+        kernels: Kernels,
+        server: Server,
+        code: str,
+        kernel_id: str = 'K1',
+) -> None:
+    """Receive the messages of one execution of `code` that completed."""
+    kernel = kernels.data[server.info.url, kernel_id]
+    kernels._receive(kernel, iopub_message_json('status', execution_state='busy'))
+    kernels._receive(kernel, iopub_message_json('execute_input', code=code, execution_count=1))
+    kernels._receive(kernel, iopub_message_json('status', execution_state='idle'))
+
+
+def session_dict(
+        path: str,
+        kernel_id: str = 'K1',
+) -> dict[str, object]:
+    """A session of `api/sessions` that connects the document at `path` to a kernel."""
+    out = {
+        'path': path,
+        'kernel': {'id': kernel_id, 'name': 'python3'},
+    }
+    return out
+
+
+@pytest.mark.parametrize('prefix', ['', 'RTC:'])
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason='the log holds its path and its code',
+)
+def test_an_offtrailed_notebook_is_not_logged(
+        trail: Trail,
+        server: Server,
+        kernels: Kernels,
+        prefix: str,
+) -> None:
+    path = write_and_track_empty_notebook(trail, 'private.ipynb')
+    trail.offtrail(path)
+    before = trail.events.jsonl.path.read_text(encoding='utf-8')
+    kernels._update(server, [session_dict(f'{prefix}private.ipynb')])
+    run_code_in_kernel(kernels, server, 'password = 1')
+    kernels._update(server, [])
+    assert trail.events.jsonl.path.read_text(encoding='utf-8') == before
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason='a server started above the project shares the code of every notebook with it',
+)
+def test_a_notebook_outside_the_project_is_not_logged(
+        tmp_path_factory: pytest.TempPathFactory,
+        trail: Trail,
+        server: Server,
+        kernels: Kernels,
+) -> None:
+    other = tmp_path_factory.mktemp('other') / 'private.ipynb'
+    other.write_text('{}', encoding='utf-8')
+    root = other.parent.parent
+    server.info = ServerInfo(url=server.info.url, root=root, token=Secret('token'))
+    before = trail.events.jsonl.path.read_text(encoding='utf-8')
+    path = other.relative_to(root).as_posix()
+    kernels._update(server, [session_dict(path)])
+    run_code_in_kernel(kernels, server, 'password = 1')
+    kernels._update(server, [])
+    assert trail.events.jsonl.path.read_text(encoding='utf-8') == before
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason='the log holds the path of the offtrailed notebook, and code that can be from it',
+)
+def test_a_kernel_shared_with_an_offtrailed_notebook_logs_only_the_other(
+        trail: Trail,
+        server: Server,
+        kernels: Kernels,
+) -> None:
+    write_and_track_empty_notebook(trail, 'a.ipynb')
+    path = write_and_track_empty_notebook(trail, 'private.ipynb')
+    trail.offtrail(path)
+    kernels._update(server, [session_dict('a.ipynb'), session_dict('private.ipynb')])
+    # no page says which notebook sent the first request
+    run_code_in_kernel(kernels, server, 'password = 1')
+    receive_and_record(server, cell_request_event_json(path='private.ipynb'))
+    run_code_in_kernel(kernels, server, 'password = 2')
+    receive_and_record(server, cell_request_event_json(path='a.ipynb'))
+    run_code_in_kernel(kernels, server, 'x = 3')
+    logged = execution_events_in_log(trail)
+    assert [
+        (event.verb, event.code, event.data['paths'])
+        for event in logged
+    ] == [
+        ('started', 'x = 3', ['a.ipynb']),
+        ('completed', 'x = 3', ['a.ipynb']),
+    ]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason='Trail asks the kernel for its history and logs the code',
+)
+def test_the_history_of_an_offtrailed_notebook_is_not_recovered(
+        trail: Trail,
+        server: Server,
+        kernels: Kernels,
+) -> None:
+    path = write_and_track_empty_notebook(trail, 'private.ipynb')
+    trail.offtrail(path)
+    kernels._update(server, [session_dict('private.ipynb')])
+    kernel = kernels.data[server.info.url, 'K1']
+    kernel.history = 'H1'
+    kernels._receive(kernel, kernel_history_reply_json('H1', [[0, 1, 'password = 1']]))
+    assert execution_events_in_log(trail) == []
+
+
+@pytest.mark.parametrize('ending', ['restarted', 'detached'])
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason='the code that ended the kernel is lost, or logged in the session after it',
+)
+def test_code_that_ends_its_kernel_is_logged_before_the_end(
+        trail: Trail,
+        server: Server,
+        kernels: Kernels,
+        ending: str,
+) -> None:
+    write_and_track_empty_notebook(trail, 'a.ipynb')
+    kernels._update(server, [session_dict('a.ipynb')])
+    kernel = kernels.data[server.info.url, 'K1']
+    kernels.wait = 0.05
+
+    async def run() -> None:
+        kernels._receive(kernel, iopub_message_json('status', execution_state='busy'))
+        kernels._receive(
+            kernel,
+            iopub_message_json('execute_input', code='exit()', execution_count=1),
+        )
+        # the kernel ends while the started record still waits for the page
+        if ending == 'restarted':
+            message = json.loads(iopub_message_json('status', 'R2', execution_state='starting'))
+            message['header']['session'] = 'S2'
+            kernels._receive(kernel, json.dumps(message))
+        else:
+            kernels._update(server, [])
+        await asyncio.sleep(0.1)
+
+    asyncio.run(run())
+    assert [
+        (event.verb, event.data['kernel_session'])
+        for event in trail.events.select('cls=JupyterEvent')
+    ][1:] == [
+        ('started', 'S1'),
+        (ending, 'S1'),
+    ]

@@ -703,3 +703,36 @@ def test_a_run_of_an_untracked_file_is_dropped(
     assert message.skip_reason == 'offtrailed'
     assert message.event is None
     assert server.counts.skipped['offtrailed'] == 1
+
+
+@pytest.mark.parametrize('is_layer', [True, False])
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason='the log holds the path of the offtrailed file',
+)
+def test_an_offtrailed_source_file_is_not_named(
+        trail: Trail,
+        server: Server,
+        is_layer: bool,
+) -> None:
+    path = trail.dir.parent / 'patients.geojson'
+    path.write_text('{}', encoding='utf-8')
+    trail.assets.add({path: None})
+    trail.offtrail(path)
+    trail.events.clear()
+    source = source_reference_dict('patients.geojson')
+    if is_layer:
+        text = layer_event_json(source=source)
+    else:
+        text = source_event_json('added', new=source)
+    message = receive_and_record(server, text)
+    assert message.event is not None
+    assert 'patients' not in trail.events.jsonl.path.read_text(encoding='utf-8')
+    assert 'patients' not in str(list(message.event.details()))
+    # the event still says that the map has a source
+    rows = dict(message.event.details())
+    if is_layer:
+        assert rows['source'] == 'GeoJSONSource'
+    else:
+        assert rows['new'] == 'GeoJSONSource'
