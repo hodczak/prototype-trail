@@ -74,11 +74,9 @@ class JSON(Node):
         except ValueError:
             logger.warning('Ignored %s: not valid JSON', path)
             return
-        trail = self._parent
-        for key, value in data.items():
-            if key == "id":
-                value = normalize_id(value)
-            self._setnested(trail, key, value)
+        identifier = data.get("id")
+        if identifier is not None:
+            self._parent.id = normalize_id(identifier)
 
     @cached_property
     def path(self):

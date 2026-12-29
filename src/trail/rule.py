@@ -14,7 +14,7 @@ from pathspec import PathSpec
 from trail import fmt
 from trail.asset import DirAsset
 from trail.node import Node
-from trail.util import PathLike
+from trail.util import PathLike, replace_text
 
 if TYPE_CHECKING:
     from trail.trail import Trail
@@ -48,6 +48,10 @@ class Rule(str):
         (None, '*.csv')
         """
         line = self
+        # the file would hold a rule for each line, as for a folder with a newline in its name
+        if len(line.splitlines()) > 1:
+            msg = f'A rule is one line: {line!r}'
+            raise ValueError(msg)
         negated = line.startswith('!')
         body = line.removeprefix('!')
         if not body.strip():
@@ -523,15 +527,13 @@ class TXT(Node):
         """
         Replace the text of the file.
 
-        The text is written aside and swapped in. A reader never sees a half-written file. A Trail
-        without a directory has no file, and nothing is written.
+        A reader never sees a half-written file. A Trail without a directory has no file, and nothing
+        is written.
         """
         path = self.path
         if path is None:
             return
-        staged = path.with_name(f'{path.name}.tmp')
-        staged.write_text(text, encoding='utf-8')
-        staged.replace(path)
+        replace_text(path, text)
 
     def replace(self, rules: Sequence[str]) -> None:
         """Rewrite the file to hold `rules`, keeping its comments. See `compose`."""

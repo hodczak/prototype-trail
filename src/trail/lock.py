@@ -6,6 +6,7 @@ import warnings
 from pathlib import Path
 
 from trail.node import Node
+from trail.util import open_refusing_link
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ class Lock(Node):
         path = self.path
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+            fd = open_refusing_link(path, os.O_RDWR | os.O_CREAT, 0o600)
             try:
                 if os.name == 'nt':
                     import msvcrt

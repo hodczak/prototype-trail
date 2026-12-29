@@ -254,11 +254,6 @@ class TestUntrustedProject:
     """A project from someone else, such as a clone, must not reach outside its folder."""
 
     @pytest.mark.parametrize('name', ['.trail/lock', '.trail/events.jsonl', '.offtrail.tmp'])
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='opening the project overwrites a file outside it',
-    )
     def test_a_planted_link_is_not_written_through(
             self,
             root: Path,
@@ -280,11 +275,6 @@ class TestUntrustedProject:
             asyncio.run(open_and_record())
         assert outside.read_text(encoding='utf-8') == ''
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='`trail init` creates a file outside the project',
-    )
     def test_init_does_not_write_through_a_planted_link(
             self,
             root: Path,
@@ -297,11 +287,6 @@ class TestUntrustedProject:
         init(root)
         assert not outside.exists()
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=TypeError,
-        reason='each key of project.json replaces an attribute of the Trail',
-    )
     def test_project_json_sets_only_the_id(self, root: Path) -> None:
         trail = Trail(root)
         record = dict(
@@ -314,11 +299,6 @@ class TestUntrustedProject:
         assert reopened.dir == root / '.trail'
 
     @pytest.mark.skipif(sys.platform == 'win32', reason='Windows refuses such a name')
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='the second line of the name becomes a rule of its own',
-    )
     def test_a_folder_name_cannot_add_a_second_rule(self, root: Path) -> None:
         (root / 'private').mkdir()
         folder = root / 'data\nprivate'
@@ -329,11 +309,6 @@ class TestUntrustedProject:
         assert 'private/' not in Trail(root).ontrail
 
     @pytest.mark.skipif(sys.platform == 'win32', reason='Windows refuses such a name')
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='printing the event clears the screen',
-    )
     def test_a_file_name_cannot_control_the_terminal(self, root: Path) -> None:
         path = root / '\x1b[2J.csv'
         path.touch()
@@ -346,11 +321,6 @@ class TestUntrustedProject:
         assert '\x1b' not in repr(event)
 
     @pytest.mark.skipif(sys.platform == 'win32', reason='Windows refuses such a name')
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='`trail ontrail *.csv` and `trail offtrail *.csv` clear the screen',
-    )
     def test_a_command_does_not_print_control_characters(
             self,
             root: Path,

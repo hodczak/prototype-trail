@@ -16,6 +16,7 @@ from trail.cli.render import Renderer
 from trail.cli.theme import STYLE
 from trail.ontrail import OnTrail
 from trail.trail import Trail
+from trail.util import replace_text
 
 __all__ = [
     "init",
@@ -120,7 +121,7 @@ def init(
     offtrail = home / ".offtrail"
     if not ontrail.exists():
         text = OnTrail.preset.read_text(encoding="utf-8")
-        ontrail.write_text(text, encoding="utf-8")
+        replace_text(ontrail, text)
     # opening the Trail writes a missing .offtrail and scans for what the rules take. Naming
     # .trail itself opens the directory chosen, even nested in another Trail
     trail = Trail(home / ".trail", ontrail=None)

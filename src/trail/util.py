@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -26,6 +27,37 @@ def resolve_parent(path: PathLike) -> Path:
     """
     path = Path(path).expanduser()
     out = path.parent.resolve() / path.name
+    return out
+
+
+def open_refusing_link(
+        path: PathLike,
+        flags: int,
+        mode: int = 0o666,
+) -> int:
+    # ai: review docstring
+    """
+    Open a file as `os.open` does, unless its path is a symlink.
+
+    Trail writes files with fixed names, such as `.trail/lock`. A project from someone else can
+    hold a symlink at such a name. A write through it changes a file outside the project.
+
+    Returns:
+        The file descriptor.
+
+    Raises:
+        OSError:
+            The path is a symlink, or the file cannot be opened.
+    """
+    # Windows has no such flag, and creating a symlink there takes a privilege
+    flags |= getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        out = os.open(path, flags, mode)
+    except OSError as error:
+        if error.errno != errno.ELOOP:
+            raise
+        message = 'Trail does not write through a symlink'
+        raise OSError(errno.ELOOP, message, str(path)) from None
     return out
 
 

@@ -19,7 +19,13 @@ from trail.asset import Asset, DirAsset
 from trail.collection import Collection
 from trail.details import Detailed
 from trail.node import Node
-from trail.util import json_line, normalize_id, replace_text, resolve_parent
+from trail.util import (
+    json_line,
+    normalize_id,
+    open_refusing_link,
+    replace_text,
+    resolve_parent,
+)
 
 if TYPE_CHECKING:
     from trail.dir import Dir
@@ -1026,7 +1032,7 @@ class JSONL(Node):
         if not text:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a+b") as file:
+        with open(path, "a+b", opener=open_refusing_link) as file:
             if file.tell():
                 file.seek(-1, 2)
                 if file.read(1) != b"\n":

@@ -122,11 +122,17 @@ def inline(
         details: Iterable[tuple[str, object]],
 ) -> str:
     # ai: review docstring
-    """Return the name with the details as keyword arguments on one line."""
-    attributes = ', '.join(
-        f'{key}={value}'
-        for key, value in details
-    )
+    """
+    Return the name with the details as keyword arguments on one line.
+
+    A string is shown as `bare` shows it.
+    """
+    shown = []
+    for key, value in details:
+        if isinstance(value, str):
+            value = bare(value)
+        shown.append(f'{key}={value}')
+    attributes = ', '.join(shown)
     out = f'{name}({attributes})'
     return out
 

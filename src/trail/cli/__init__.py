@@ -15,7 +15,7 @@ from typing import NoReturn
 
 from pathspec import PathSpec
 
-from trail import log
+from trail import fmt, log
 from trail.cli.console import Console
 from trail.cli.init import init
 from trail.rule import Rule, Rules
@@ -75,6 +75,23 @@ def print_rules(
         print(f"warning: {warning}", file=sys.stderr)
 
 
+def display_path(
+        path: Path,
+        root: Path,
+) -> str:
+    # ai: review docstring
+    """
+    Return a path as a subcommand prints it.
+
+    A path in the project is relative to `root`. A name with control characters is quoted, so that
+    it cannot send commands to the terminal.
+    """
+    if path.is_relative_to(root):
+        path = path.relative_to(root)
+    out = fmt.bare(str(path))
+    return out
+
+
 def run_subcommand(
         command: str,
         patterns: Sequence[str],
@@ -110,26 +127,15 @@ def run_subcommand(
             if not matches:
                 print(f"no matches: {pattern}", file=sys.stderr)
             for path in matches:
+                display = display_path(path, root)
                 if path in trail.assets:
-                    if path.is_relative_to(root):
-                        rel_path = path.relative_to(root)
-                    else:
-                        rel_path = path
-                    print(f"already tracked: {rel_path}")
+                    print(f"already tracked: {display}")
                     continue
                 try:
                     trail.ontrail(path)
-                    if path.is_relative_to(root):
-                        display = path.relative_to(root)
-                    else:
-                        display = path
                     print(f"ontrailed: {display}")
                 except (OSError, ValueError) as error:
-                    if path.is_relative_to(root):
-                        display = path.relative_to(root)
-                    else:
-                        display = path
-                    print(f"error: {display}: {error}", file=sys.stderr)
+                    print(f"error: {display}: {fmt.bare(str(error))}", file=sys.stderr)
     else:
         for pattern in patterns:
             expanded = Path(pattern).expanduser()
@@ -150,18 +156,11 @@ def run_subcommand(
             if not matches:
                 print(f"no matches: {pattern}", file=sys.stderr)
             for path in matches:
+                display = display_path(path, root)
                 if path not in trail.assets:
-                    if path.is_relative_to(root):
-                        display = path.relative_to(root)
-                    else:
-                        display = path
                     print(f"not tracked: {display}", file=sys.stderr)
                     continue
                 trail.offtrail(path)
-                if path.is_relative_to(root):
-                    display = path.relative_to(root)
-                else:
-                    display = path
                 print(f"offtrailed: {display}")
     return 0
 
