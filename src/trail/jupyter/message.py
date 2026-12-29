@@ -103,9 +103,9 @@ class Message(Detailed):
             )
             return None
         if not schema.startswith(PREFIX):
-            if schema not in server.counts.other:
+            if schema not in server.counts.unhandled_schema:
                 logger.debug('Ignoring messages from server #%d with %s', server.number, schema)
-            server.counts.other[schema] += 1
+            server.counts.unhandled_schema[schema] += 1
             return None
         if at is None:
             timestamp = datetime.now(UTC)
@@ -133,7 +133,7 @@ class Message(Detailed):
             elif isinstance(value, JupyterEvent):
                 value = value.id
             elif name == 'server':
-                value = self.server.json.url
+                value = self.server.info.url
             if (
                     value is not None
                     and value != ''
@@ -167,7 +167,7 @@ class Message(Detailed):
         ):
             return
         server.messages.append(self)
-        server.servers.session._parent.message(self)
+        server.session._parent.message(self)
 
     def _record(self) -> None:
         """
@@ -176,7 +176,7 @@ class Message(Detailed):
         the delivery was already recorded.
         """
         server = self.server
-        session = server.servers.session
+        session = server.session
         jupyter = session._parent
         trail = session._trail
         data = self.data
@@ -241,7 +241,7 @@ class Message(Detailed):
             return
         if (
                 asset is None
-                and not jupyter.is_inside(path.parent)
+                and not jupyter.is_inside_project(path.parent)
         ):
             self.skip_reason = SkipReason.OUTSIDE_PROJECT
             return
@@ -275,7 +275,7 @@ class Message(Detailed):
         event_cls = JupyterEvent.registry.get(self.schema)
         fields = dict(
             data=data,
-            server=server.json.url,
+            server=server.info.url,
             path=self.path,
             timestamp=self.timestamp,
         )

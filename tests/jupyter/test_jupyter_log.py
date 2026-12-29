@@ -9,7 +9,7 @@ import pytest
 
 from trail import Trail
 from trail.jupyter.message import Message
-from trail.jupyter.server import JSONs, Server
+from trail.jupyter.server import RuntimeFiles, Server
 
 from .conftest import map_event_json, receive_and_record
 
@@ -44,10 +44,10 @@ def test_an_invalid_runtime_file_is_reported_once_without_its_token(
         fields: dict[str, object],
 ) -> None:
     path = write_runtime_file(tmp_path, **fields)
-    jsons = JSONs(tmp_path)
-    jsons.refresh()
-    jsons.refresh()
-    assert len(jsons) == 0
+    runtime_files = RuntimeFiles(tmp_path)
+    runtime_files.refresh()
+    runtime_files.refresh()
+    assert len(runtime_files) == 0
     [record] = caplog.records
     assert record.levelno == logging.WARNING
     assert str(path) in record.getMessage()

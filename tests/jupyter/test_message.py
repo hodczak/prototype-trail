@@ -11,7 +11,7 @@ from trail.asset import Asset
 from trail.event import OnTrailAssetEvent
 from trail.jupyter.event import JupyterEvent
 from trail.jupyter.message import Message
-from trail.jupyter.server import JSON, Secret, Server
+from trail.jupyter.server import Secret, Server, ServerInfo
 
 from .conftest import MAP_SCHEMA, map_event_json, receive_and_record, wait_until
 
@@ -54,7 +54,7 @@ def test_home_root_does_not_attribute_another_project(
     home = tmp_path / 'home'
     home.mkdir()
     (home / 'other.jGIS').write_text('{}', encoding='utf-8')
-    server.json = JSON(url=server.json.url, root=home, token=Secret('token'))
+    server.info = ServerInfo(url=server.info.url, root=home, token=Secret('token'))
     with pytest.warns(UserWarning, match='leaves 1 asset tracked'):
         trail.ontrail.remove('./')
     trail.ontrail.add('project/')
@@ -201,7 +201,7 @@ def test_symlink_inside_server_can_resolve_into_project(
     root = tmp_path / 'served'
     root.mkdir()
     (root / 'link.jGIS').symlink_to(tmp_path / 'map.jGIS')
-    server.json = JSON(url=server.json.url, root=root, token=Secret('token'))
+    server.info = ServerInfo(url=server.info.url, root=root, token=Secret('token'))
     result: Message | None = receive_and_record(server, map_event_json(path='link.jGIS'))
     assert result.event is not None
     assert result.path == str(tmp_path / 'map.jGIS')
@@ -218,7 +218,7 @@ def test_unknown_and_bad_messages_do_not_end_the_feed(
         'action': 'anything',
     }
     assert receive_and_record(server, json.dumps(payload)) is None
-    assert server.counts.other[payload['schema_id']] == 1
+    assert server.counts.unhandled_schema[payload['schema_id']] == 1
     payload = {
         'schema_id': MAP_SCHEMA,
         'verb': 'added',

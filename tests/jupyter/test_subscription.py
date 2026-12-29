@@ -50,8 +50,8 @@ def test_websocket_auth_delivery_reconnect_and_shutdown(
         jupyter = trail.jupyter
         jupyter.connect(url=url, token='test-token', root=trail.dir.parent)
         server = jupyter.session.servers[url]
-        server.backoff = 0.01
-        server.ceiling = 0.02
+        server.reconnect_backoff_secs = 0.01
+        server.reconnect_ceiling_secs = 0.02
         try:
             async with jupyter.session:
                 if refused:

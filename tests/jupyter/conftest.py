@@ -9,7 +9,7 @@ import pytest
 
 from trail import Trail
 from trail.jupyter.message import Message
-from trail.jupyter.server import JSON, Secret, Server
+from trail.jupyter.server import Secret, Server, ServerInfo
 
 MAP_SCHEMA = 'https://schema.jupytergis.org/events/test/v1'
 
@@ -63,10 +63,10 @@ def trail(tmp_path: Path) -> Trail:
 @pytest.fixture
 def server(trail: Trail) -> Server:
     """A Server rooted at the project folder. Nothing listens on its URL."""
-    info = JSON(
+    info = ServerInfo(
         url='http://localhost:8888/',
         root=trail.dir.parent,
         token=Secret('test-token'),
     )
-    out = Server(servers=trail.jupyter.session.servers, number=1, json=info)
+    out = Server(session=trail.jupyter.session, number=1, info=info)
     return out

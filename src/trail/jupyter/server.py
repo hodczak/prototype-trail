@@ -93,7 +93,7 @@ class Secret:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class JSON:
+class ServerInfo:
     """Connection details of a Jupyter server, from its runtime file or `Jupyter.connect`."""
 
     # normalized base URL of the server
@@ -151,7 +151,7 @@ class JSON:
         return is_running
 
 
-class JSONs(Mapping[Path, JSON]):
+class RuntimeFiles(Mapping[Path, ServerInfo]):
     """The runtime files of the Jupyter servers on this machine, by path."""
 
     def __init__(self, directory: Path | None = None) -> None:
@@ -161,11 +161,11 @@ class JSONs(Mapping[Path, JSON]):
         # folder that holds the runtime files
         self.directory = directory
         # details read from each runtime file, by path
-        self.data: dict[Path, JSON] = {}
+        self.data: dict[Path, ServerInfo] = {}
         # modification time in nanoseconds and size in bytes of each file read
         self._file_signatures: dict[Path, tuple[int, int]] = {}
 
-    def __getitem__(self, key: Path) -> JSON:
+    def __getitem__(self, key: Path) -> ServerInfo:
         """Look up a runtime file by its path."""
         out = self.data[key]
         return out
@@ -216,7 +216,7 @@ class JSONs(Mapping[Path, JSON]):
                 ):
                     logger.warning('Skipped %s: root_dir, token or pid is not valid', path)
                     continue
-                self.data[path] = JSON(
+                self.data[path] = ServerInfo(
                     path=path,
                     url=data['url'],
                     root=Path(root),
@@ -256,19 +256,19 @@ class Counts:
     # skipped messages, by reason
     skipped: Counter[SkipReason] = field(default_factory=Counter)
     # messages with schemas Trail does not handle, by schema id
-    other: Counter[str] = field(default_factory=Counter)
+    unhandled_schema: Counter[str] = field(default_factory=Counter)
 
 
 @dataclass(eq=False, kw_only=True, repr=False)
 class Server(Detailed):
     """One Jupyter server and the state of its event feed subscription."""
 
-    # collection that holds this server
-    servers: Servers = field(repr=False)
+    # session that found the server
+    session: JupyterSession = field(repr=False)
     # number that `Servers` gives the server, starting at 1. Notices show it
     number: int
     # connection details the server was found with
-    json: JSON
+    info: ServerInfo
     # connection state of the feed
     state: State = 'available'
     # reason for the latest state, or empty
@@ -281,10 +281,10 @@ class Server(Detailed):
     task: asyncio.Task[None] | None = field(default=None, repr=False)
     # open feed connection, or None
     socket: WebSocketClientConnection | None = field(default=None, repr=False)
-    # seconds to wait before the first reconnect
-    backoff: float = 0.5
-    # longest wait between reconnects, in seconds
-    ceiling: float = 30.0
+    # wait before the first reconnect
+    reconnect_backoff_secs: float = 0.5
+    # longest wait between reconnects
+    reconnect_ceiling_secs: float = 30.0
 
     @cached_property
     def messages(self) -> Messages:
@@ -295,13 +295,13 @@ class Server(Detailed):
     @property
     def is_running(self) -> bool:
         """Whether discovery considers the server process live."""
-        out = self.json.is_running
+        out = self.info.is_running
         return out
 
     @property
     def is_stopped(self) -> bool:
         """Whether the runtime file or process is gone."""
-        path = self.json.path
+        path = self.info.path
         out = (
             path is not None
             and (
@@ -314,14 +314,14 @@ class Server(Detailed):
     def headers(self) -> dict[str, str]:
         """Return request headers with authorization when a token is available."""
         out = {}
-        if self.json.token.value:
-            out['Authorization'] = f'token {self.json.token.value}'
+        if self.info.token.value:
+            out['Authorization'] = f'token {self.info.token.value}'
         return out
 
     @property
-    def endpoint(self) -> str:
+    def event_feed_websocket_url(self) -> str:
         """Return the websocket URL of the event feed."""
-        parts = urlsplit(self.json.url)
+        parts = urlsplit(self.info.url)
         if parts.scheme == 'https':
             scheme = 'wss'
         else:
@@ -345,7 +345,7 @@ class Server(Detailed):
             or '\x00' in document_path
         ):
             return None
-        out = (self.json.root / Path(*path.parts)).resolve()
+        out = (self.info.root / Path(*path.parts)).resolve()
         return out
 
     def fail(
@@ -362,7 +362,7 @@ class Server(Detailed):
         logger.debug('Server #%d: %s -> %s %s', self.number, self.state, state, reason)
         self.state = state
         self.last_error = reason
-        self.servers.session._parent.notice(f'jupyter: #{self.number} {state} {reason}'.rstrip())
+        self.session._parent.notice(f'jupyter: #{self.number} {state} {reason}'.rstrip())
 
     def close(
             self,
@@ -390,8 +390,8 @@ class Server(Detailed):
 
     async def subscribe(self) -> None:
         """Record feed messages as events and retry when the connection drops."""
-        session = self.servers.session
-        delay = self.backoff
+        session = self.session
+        delay = self.reconnect_backoff_secs
         while (
             session.is_active
             and not self.is_stopped
@@ -400,7 +400,7 @@ class Server(Detailed):
             socket = None
             try:
                 request = HTTPRequest(
-                    self.endpoint,
+                    self.event_feed_websocket_url,
                     headers=self.headers(),
                     follow_redirects=False,
                     connect_timeout=10,
@@ -413,7 +413,7 @@ class Server(Detailed):
                 )
                 self.socket = socket
                 self.fail('subscribed')
-                delay = self.backoff
+                delay = self.reconnect_backoff_secs
                 while True:
                     text = await socket.read_message()
                     if text is None:
@@ -466,15 +466,15 @@ class Server(Detailed):
             self.fail('retrying', 'connection closed')
             logger.debug('Server #%d: connecting again in %g s', self.number, delay)
             await asyncio.sleep(delay)
-            delay = min(delay * 2, self.ceiling)
+            delay = min(delay * 2, self.reconnect_ceiling_secs)
         self.fail('stopped')
 
     def details(self) -> Iterator[tuple[str, object]]:
         """Report server status and counts without exposing the token."""
         yield 'number', self.number
         yield 'state', self.state
-        yield 'url', self.json.url
-        yield 'root', self.json.root
+        yield 'url', self.info.url
+        yield 'root', self.info.root
         yield 'counts', self.counts
         if self.last_error:
             yield 'last_error', self.last_error
@@ -507,16 +507,16 @@ class Servers(Mapping[str, Server]):
 
     def refresh(self) -> None:
         """Refresh server discovery and subscribe to eligible feeds."""
-        def freshness(info: JSON) -> tuple[bool, float]:
+        def freshness(info: ServerInfo) -> tuple[bool, float]:
             """Order running servers and newer files last."""
             out = (info.is_running, info.mtime)
             return out
 
         jupyter = self.session._parent
-        jupyter.jsons.refresh()
+        jupyter.runtime_files.refresh()
         found = {
             info.url: info
-            for info in sorted(jupyter.jsons.values(), key=freshness)
+            for info in sorted(jupyter.runtime_files.values(), key=freshness)
         }
         found.update(jupyter.manual)
         for url, server in self.data.items():
@@ -527,8 +527,8 @@ class Servers(Mapping[str, Server]):
             changed = (
                 server is not None
                 and (
-                    server.json != info
-                    or server.json.token.value != info.token.value
+                    server.info != info
+                    or server.info.token.value != info.token.value
                 )
             )
             if (
@@ -538,7 +538,7 @@ class Servers(Mapping[str, Server]):
                 if server is not None:
                     server.close('stopped')
                 self.number += 1
-                server = Server(servers=self, number=self.number, json=info)
+                server = Server(session=self.session, number=self.number, info=info)
                 self.data[url] = server
                 logger.info('Found Jupyter server #%d at %s for %s', self.number, url, info.root)
             if url in jupyter.disconnected:

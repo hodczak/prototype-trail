@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from trail import log
-from trail.jupyter.server import JSON, JSONs, Secret, normalize_url
+from trail.jupyter.server import RuntimeFiles, Secret, ServerInfo, normalize_url
 from trail.jupyter.session import JupyterSession
 from trail.node import Node
 
@@ -44,13 +44,13 @@ class Jupyter(Node):
         self._session = JupyterSession(self)
 
     @cached_property
-    def jsons(self) -> JSONs:
+    def runtime_files(self) -> RuntimeFiles:
         """Runtime files of the servers on this machine."""
-        out = JSONs()
+        out = RuntimeFiles()
         return out
 
     @cached_property
-    def manual(self) -> dict[str, JSON]:
+    def manual(self) -> dict[str, ServerInfo]:
         """Servers added with `connect`, by URL."""
         out = {}
         return out
@@ -78,7 +78,7 @@ class Jupyter(Node):
         root:
             Server's document root as seen by Trail. Trail resolves relative document paths
         """
-        info = JSON(url=url, token=Secret(token), root=Path(root))
+        info = ServerInfo(url=url, token=Secret(token), root=Path(root))
         self.manual[info.url] = info
         self.disconnected.discard(info.url)
         server = self.session.servers.data.get(info.url)
@@ -97,13 +97,13 @@ class Jupyter(Node):
     def overlaps(self, root: Path) -> bool:
         """Whether a server rooted at `root` can serve a file that Trail tracks."""
         out = any(
-            root == entry.path
-            or entry.path.is_relative_to(root)
+            root == project_dir.path
+            or project_dir.path.is_relative_to(root)
             or (
-                entry.is_recursive
-                and root.is_relative_to(entry.path)
+                project_dir.is_recursive
+                and root.is_relative_to(project_dir.path)
             )
-            for entry in self._trail.dirs
+            for project_dir in self._trail.dirs
         )
         if not out:
             out = any(
@@ -112,15 +112,15 @@ class Jupyter(Node):
             )
         return out
 
-    def is_inside(self, folder: Path) -> bool:
+    def is_inside_project(self, folder: Path) -> bool:
         """Whether files in `folder` belong to the project."""
         out = any(
-            folder == entry.path
+            folder == project_dir.path
             or (
-                entry.is_recursive
-                and folder.is_relative_to(entry.path)
+                project_dir.is_recursive
+                and folder.is_relative_to(project_dir.path)
             )
-            for entry in self._trail.dirs
+            for project_dir in self._trail.dirs
         )
         return out
 

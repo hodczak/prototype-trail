@@ -60,7 +60,7 @@ class JupyterSession(Session):
         self.is_started = True
         logger.info(
             'Looking for Jupyter servers in %s every %g s',
-            self._parent.jsons.directory,
+            self._parent.runtime_files.directory,
             self.interval,
         )
         try:
