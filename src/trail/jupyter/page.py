@@ -154,15 +154,22 @@ class ModeV1Event(ModeEvent):
 @dataclass(kw_only=True, slots=True, repr=False)
 class ViewportEvent(JupyterEvent):
     # ai: review docstring
-    """A move of the map view. The properties describe the view after the move."""
+    """
+    A move of the map view, or a stay on one area.
+
+    `moved` is sent after each pan or zoom, with the view it ended on. `lingered` is sent when
+    the user leaves an area they stayed on for 10 seconds or more, with the view of that area.
+    """
 
     is_shared: ClassVar[bool] = False
-    selectable: ClassVar[tuple[str, ...]] = ('verb', 'coordinates', 'zoom', 'extent')
+    selectable: ClassVar[tuple[str, ...]] = (
+        'verb', 'coordinates', 'zoom', 'extent', 'duration',
+    )
 
     @property
     def coordinates(self) -> dict[str, float] | None:
         # ai: review docstring
-        """The map center after the movement, in the view projection."""
+        """The map center, in the view projection."""
         out = (
             self.data
             .get('object', {})
@@ -174,7 +181,7 @@ class ViewportEvent(JupyterEvent):
     @property
     def zoom(self) -> float | None:
         # ai: review docstring
-        """The zoom level after the movement."""
+        """The zoom level."""
         out = (
             self.data
             .get('object', {})
@@ -186,7 +193,7 @@ class ViewportEvent(JupyterEvent):
     @property
     def extent(self) -> list[float] | None:
         # ai: review docstring
-        """The new view bounds as `[min_x, min_y, max_x, max_y]`."""
+        """The view bounds as `[min_x, min_y, max_x, max_y]`."""
         out = (
             self.data
             .get('object', {})
@@ -195,14 +202,31 @@ class ViewportEvent(JupyterEvent):
         )
         return out
 
+    @property
+    def duration(self) -> float | None:
+        # ai: review docstring
+        """
+        Seconds the user stayed on the area, or None for a move.
+
+        Only time with the map active in a focused page counts.
+        """
+        out = (
+            self.data
+            .get('object', {})
+            .get('duration')
+        )
+        return out
+
     def details(self) -> Iterator[tuple[str, object]]:
         # ai: review docstring
-        """Include the final center, zoom and bounds reported by the map."""
+        """Include the center, zoom and bounds of the view, and the duration of a stay."""
         yield from JupyterEvent.details(self)
         for name in ('coordinates', 'zoom', 'extent'):
             value = getattr(self, name)
             if value is not None:
                 yield name, value
+        if self.duration is not None:
+            yield 'duration', f'{self.duration:.3f} s'
 
 
 @dataclass(kw_only=True, slots=True, repr=False)

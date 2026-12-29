@@ -195,6 +195,50 @@ def test_consecutive_viewports_record_render_and_reopen(
         assert rebuilt.data['object']['new'] == snapshot
 
 
+def test_linger_is_recorded_with_its_area_and_duration(
+        trail: Trail,
+        server: Server,
+) -> None:
+    path = Path(__file__).parent / 'schemas' / 'viewport_v1.yaml'
+    schema = yaml.safe_load(path.read_text(encoding='utf-8'))
+    viewport = {
+        'coordinates': {
+            'x': 10,
+            'y': 20,
+        },
+        'zoom': 12,
+        'extent': [5, 15, 15, 25],
+    }
+    for verb, duration in [('moved', None), ('lingered', 12.5), ('lingered', 45.0)]:
+        obj = {
+            'document_path': 'map.jGIS',
+            'new': viewport,
+        }
+        if duration is not None:
+            obj['duration'] = duration
+        payload = {
+            'subject': '42',
+            'verb': verb,
+            'object': obj,
+        }
+        jsonschema.validate(payload, schema)
+        payload['schema_id'] = ViewportV1Event.schema
+        receive_and_record(server, json.dumps(payload))
+
+    assert len(trail.events.select('cls=ViewportEvent')) == 3
+    assert len(trail.events.select('cls=ViewportEvent verb=lingered')) == 2
+    linger: ViewportV1Event
+    [linger] = trail.events.select('cls=ViewportEvent duration>=30')
+    assert linger.verb == 'lingered'
+    assert linger.duration == 45
+    assert linger.extent == [5, 15, 15, 25]
+    assert dict(linger.details())['duration'] == '45.000 s'
+    move: ViewportV1Event
+    [move] = trail.events.select('cls=ViewportEvent verb=moved')
+    assert move.duration is None
+    assert 'duration' not in dict(move.details())
+
+
 def test_null_entry_and_unknown_schema_survive_replay(
         trail: Trail,
         server: Server,

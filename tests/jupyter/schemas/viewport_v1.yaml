@@ -1,7 +1,7 @@
 "$id": "https://schema.jupytergis.org/events/viewport/v1"
 version: "1"
 title: "JupyterGIS viewport event"
-description: "A JupyterGIS map viewport was moved in the GUI."
+description: "A JupyterGIS map viewport was moved, or kept still over an area, in the GUI."
 type: "object"
 required:
   - "verb"
@@ -13,9 +13,10 @@ properties:
     type: "string"
   verb:
     title: "Verb"
-    description: "What happened to the viewport."
+    description: "What happened to the viewport. `lingered` is sent once the stay ends."
     enum:
       - "moved"
+      - "lingered"
   object:
     title: "Object"
     description: "The thing that `verb` was performed on."
@@ -30,7 +31,7 @@ properties:
         type: ["string", "null"]
       new:
         title: "New value"
-        description: "The viewport after the move, in the map's projection."
+        description: "The viewport after the move, or during the stay, in the map's projection."
         type: "object"
         properties:
           coordinates:
@@ -56,3 +57,8 @@ properties:
             type: "array"
             items:
               type: "number"
+      duration:
+        title: "Duration"
+        description: "Seconds the active map's viewport stayed still. Only for `lingered`."
+        type: "number"
+        minimum: 0
