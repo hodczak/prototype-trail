@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from functools import cached_property
 from typing import TYPE_CHECKING
@@ -10,6 +11,8 @@ from trail.session import Session
 
 if TYPE_CHECKING:
     from trail.jupyter.jupyter import Jupyter
+
+logger = logging.getLogger(__name__)
 
 
 class JupyterSession(Session):
@@ -45,11 +48,17 @@ class JupyterSession(Session):
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
+            logger.debug('Not looking for Jupyter servers: no asyncio loop is running')
             return False
         if not self._trail.lock.acquire(self):
             return False
         self.pid = os.getpid()
         self.is_started = True
+        logger.info(
+            'Looking for Jupyter servers in %s every %g s',
+            self._parent.jsons.directory,
+            self.interval,
+        )
         try:
             self.task = loop.create_task(self.run(), name='jupyter-discovery')
             self.servers.refresh()
@@ -64,6 +73,9 @@ class JupyterSession(Session):
             while True:
                 await asyncio.sleep(self.interval)
                 self.servers.refresh()
+        except Exception:
+            # nothing awaits the task, so raising would only make asyncio report it again
+            logger.exception('The search for Jupyter servers failed')
         finally:
             if self.task is asyncio.current_task():
                 self.close()
@@ -89,6 +101,7 @@ class JupyterSession(Session):
                 server.close('stopped')
         finally:
             self._trail.lock.release(self)
+            logger.info('Stopped looking for Jupyter servers')
 
     async def stop(self) -> None:
         """End the run and wait for its tasks."""

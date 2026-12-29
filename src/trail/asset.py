@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import warnings
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
 
 # a directory tracked with `ontrail DIR` holds everything in it
 EVERYTHING: Final = r'.*'
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(kw_only=True, eq=False, repr=False)
@@ -490,6 +493,14 @@ class Assets(EntryCollection[Asset]):
             for path in dict.fromkeys(candidates)
             if entries.is_trackable(path)
         }
+        # a scan without a walk checks the file of one event
+        if walks:
+            logger.debug(
+                'Scanned %d directories: %d files, %d to track',
+                len(walks),
+                len(candidates),
+                len(taken),
+            )
         if not taken:
             return ()
         out = tuple(self.add(taken))

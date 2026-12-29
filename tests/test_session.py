@@ -3,12 +3,12 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-import warnings
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import TestCase
 
 import pytest
 import watchdog.events
@@ -291,8 +291,7 @@ class TestSession:
 
                 session.handler.handle = raise_once_then_handle
                 previous = len(trail.events)
-                with warnings.catch_warnings(record=True) as caught:
-                    warnings.simplefilter('always')
+                with TestCase().assertLogs('trail.watchdog', 'ERROR') as logged:
                     first.unlink()
                     await self.wait_until(lambda: bool(failed))
                     second.unlink()
@@ -302,10 +301,9 @@ class TestSession:
                     await trail.watchdog.session.stop()
                 [deleted] = self.deletion_events(trail.events.select[previous:])
                 assert deleted.src_path == str(second)
-                assert any(
-                    'the handler broke' in str(warning.message)
-                    for warning in caught
-                )
+                [record] = logged.records
+                assert record.exc_info is not None
+                assert str(record.exc_info[1]) == 'the handler broke'
 
             asyncio.run(run())
 

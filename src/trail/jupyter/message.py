@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -10,7 +11,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from trail import fmt
+from trail import fmt, log
 from trail.asset import Asset
 from trail.collection import Collection
 from trail.details import Detailed
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
     from trail.jupyter.server import Server
 
 PREFIX = 'https://schema.jupytergis.org/events/'
+
+logger = logging.getLogger(__name__)
 
 
 class SkipReason(StrEnum):
@@ -92,8 +95,16 @@ class Message(Detailed):
                 raise TypeError
         except (ValueError, TypeError, KeyError):
             server.counts.skipped[SkipReason.INVALID_MESSAGE] += 1
+            logger.warning(
+                'Skipped message #%d from server #%d: %s',
+                server.counts.received,
+                server.number,
+                SkipReason.INVALID_MESSAGE,
+            )
             return None
         if not schema.startswith(PREFIX):
+            if schema not in server.counts.other:
+                logger.debug('Ignoring messages from server #%d with %s', server.number, schema)
             server.counts.other[schema] += 1
             return None
         if at is None:
@@ -138,10 +149,17 @@ class Message(Detailed):
         server = self.server
         try:
             self._record()
-        except (ValueError, TypeError, KeyError, AttributeError):
+        except (ValueError, TypeError, KeyError, AttributeError) as error:
             self.skip_reason = SkipReason.INVALID_PAYLOAD
+            logger.warning('Could not read a message with %s: %s', self.schema, log.stack(error))
         if self.skip_reason:
             server.counts.skipped[self.skip_reason] += 1
+            logger.debug(
+                'Skipped message #%d from server #%d: %s',
+                self.number,
+                server.number,
+                self.skip_reason,
+            )
         if self.skip_reason in (
                 SkipReason.OUTSIDE_PROJECT,
                 SkipReason.OUTSIDE_ROOT,

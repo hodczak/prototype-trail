@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import warnings
+import logging
 from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from trail import log
 from trail.jupyter.server import JSON, JSONs, Secret, normalize_url
 from trail.jupyter.session import JupyterSession
 from trail.node import Node
@@ -13,6 +14,8 @@ from trail.node import Node
 if TYPE_CHECKING:
     from trail.jupyter.message import Message
     from trail.trail import Trail
+
+logger = logging.getLogger(__name__)
 
 
 class Jupyter(Node):
@@ -122,20 +125,20 @@ class Jupyter(Node):
         return out
 
     def notice(self, text: str) -> None:
-        """Pass status text to on_notice. A failing callback only warns."""
+        """Pass status text to on_notice. A failing callback is only logged."""
         if self.on_notice is not None:
             try:
                 self.on_notice(text)
-            except Exception:  # noqa: BLE001
-                warnings.warn('Jupyter notice callback failed', stacklevel=2)
+            except Exception as error:  # noqa: BLE001
+                logger.error('The on_notice callback failed: %s', log.stack(error))
 
     def message(self, message: Message) -> None:
-        """Pass a kept message to on_message. A failing callback only warns."""
+        """Pass a kept message to on_message. A failing callback is only logged."""
         if self.on_message is not None:
             try:
                 self.on_message(message)
-            except Exception:  # noqa: BLE001
-                warnings.warn('Jupyter message callback failed', stacklevel=2)
+            except Exception as error:  # noqa: BLE001
+                logger.error('The on_message callback failed: %s', log.stack(error))
 
     def __repr__(self) -> str:
         """Show the servers known to the current session."""

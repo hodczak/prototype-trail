@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from bisect import bisect_left
 from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import suppress
@@ -29,6 +30,8 @@ if TYPE_CHECKING:
 EVENT_TYPES: Final = frozenset({"created", "modified", "deleted", "moved", "opened"})
 # the event types an access counts, in the order a repr lists them
 OPS: Final = ("opened", "created", "modified", "moved", "deleted")
+
+logger = logging.getLogger(__name__)
 
 
 class Get:
@@ -594,6 +597,7 @@ class JSONL(Node):
         for identifier in loaded:
             self._parent.positions[identifier] = self._parent.sequence
             self._parent.sequence += 1
+        logger.debug('Replayed %d events from %s', len(loaded), path)
 
     def record2entry(
         self,
@@ -654,6 +658,7 @@ class JSONL(Node):
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
+        logger.debug('Rewrote %s with %d events', path, len(self._parent))
 
     def append(self, events: Iterable[Event]) -> None:
         path = self.path

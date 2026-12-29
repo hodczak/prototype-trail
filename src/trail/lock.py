@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 import os
 import warnings
 from pathlib import Path
 
 from trail.node import Node
+
+logger = logging.getLogger(__name__)
 
 
 class Lock(Node):
@@ -57,6 +60,7 @@ class Lock(Node):
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 os.close(fd)
+                logger.debug('%s is held by process %s', path, self.owner)
                 if not self.warned:
                     message = f'Trail is already recording in process {self.owner}'
                     warnings.warn(message, stacklevel=2)
@@ -70,6 +74,7 @@ class Lock(Node):
                 os.close(fd)
                 raise
             self.fd = fd
+            logger.debug('Acquired %s', path)
         self.holders.add(holder)
         return True
 
@@ -80,6 +85,7 @@ class Lock(Node):
         if not self.holders and self.fd is not None:
             os.close(self.fd)
             self.fd = None
+            logger.debug('Released %s', self.path)
 
     @property
     def owner(self) -> int | None:

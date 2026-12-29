@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from datetime import date
 from functools import cached_property
@@ -15,6 +16,8 @@ from trail.event import Event
 
 # what `extend` replaces in a row's text: a newline with a space, a tab with four spaces
 FLAT: Final = str.maketrans({"\n": " ", "\t": "    "})
+
+logger = logging.getLogger(__name__)
 
 
 class Feed(Node):
@@ -69,7 +72,8 @@ class Feed(Node):
                 rows.append(self._renderer.day_row(local, self.day_format))
             try:
                 rows.extend(self._renderer.render(event, position))
-            except Exception:  # noqa: BLE001
+            except Exception:
+                logger.exception('Could not render event %s', event.id)
                 rows.append([('class:error', f'Could not render event {event.id}')])
         self.extend(rows)
 

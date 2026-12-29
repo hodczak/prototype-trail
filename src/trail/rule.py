@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import warnings
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
 
 MAGIC: Final = re.compile(r'[*?[]')
 ANCHORS: Final = ('/', './', '../', '~/')
+
+logger = logging.getLogger(__name__)
 
 
 class Rule(str):
@@ -408,6 +411,8 @@ class TXT(Node):
     def read(self) -> None:
         """Load the rules of the file into its Rules."""
         self._parent.data[:] = self.rules(self.lines())
+        if self.path is not None:
+            logger.debug('Read %d rules from %s', len(self._parent), self.path)
 
     def create(self, preset: os.PathLike[str] | str) -> None:
         """
@@ -438,6 +443,7 @@ class TXT(Node):
                 msg = f'No preset {preset!r}; available: {self._parent.available()}'
                 raise FileNotFoundError(msg)
         self.write(source.read_text(encoding='utf-8'))
+        logger.info('Created %s from %s', path, source)
         self.read()
 
     def write(self, text: str) -> None:

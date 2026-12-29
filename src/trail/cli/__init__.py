@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import os
+import platform
 import re
+import shlex
 import sys
 from collections.abc import Sequence
 from glob import iglob
@@ -12,6 +15,7 @@ from typing import NoReturn
 
 from pathspec import PathSpec
 
+from trail import log
 from trail.cli.console import Console
 from trail.cli.init import init
 from trail.lock import Lock
@@ -26,6 +30,8 @@ OFFTRAIL = "offtrail"
 TRIAGE = "triage"
 CHECK = "check"
 MAGIC = re.compile(r"[*?\[]")
+
+logger = logging.getLogger(__name__)
 
 
 def print_rules(
@@ -185,6 +191,13 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="keep the log in memory instead of serializing it to PATH/.trail",
     )
+    parser.add_argument(
+        "--log-level",
+        type=str.upper,
+        choices=log.LEVELS,
+        default=None,
+        help=f"lowest level of diagnostics to print; ${log.VARIABLE} or INFO by default",
+    )
     return parser.parse_args(argv)
 
 
@@ -228,12 +241,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     `trail init` runs the setup walkthrough and exits. Opening a directory that has no Trail
     runs the walkthrough first, then opens the console. `--nodir` skips the walkthrough and
-    keeps events in memory only.
+    keeps events in memory only. `--log-level` sets which log records are printed. `ontrail` and
+    `offtrail` take only paths, so `TRAIL_LOG_LEVEL` sets it for them.
     """
     if argv is None:
         argv = sys.argv[1:]
     argv = list(argv)
     if bool(argv) and argv[0] in (ONTRAIL, OFFTRAIL):
+        # their output is a listing, so only problems are printed with it
+        log.configure(default='WARNING')
         return run_subcommand(argv[0], argv[1:])
     initializing = (
         bool(argv)
@@ -244,6 +260,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if initializing or triaging or checking:
         argv = argv[1:]
     arguments = parse(argv)
+    log.configure(arguments.log_level)
+    logger.debug('Python %s on %s', platform.python_version(), platform.platform())
     if (
         initializing
         and arguments.nodir
@@ -309,6 +327,7 @@ def relaunch() -> NoReturn:
     It restarts `python -m trail` and the `trail` script the same way. The first token is looked up
     on PATH, as the shell did.
     """
+    logger.debug('Restarting: %s', shlex.join(sys.orig_argv))
     sys.stdout.flush()
     sys.stderr.flush()
     os.execvp(sys.orig_argv[0], sys.orig_argv)

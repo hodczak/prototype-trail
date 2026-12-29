@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import warnings
 from collections.abc import AsyncIterator
 from contextlib import suppress
@@ -23,6 +24,7 @@ from prompt_toolkit.layout import (
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.widgets import TextArea
 
+from trail import log
 from trail.cli.command import CommandCompleter
 from trail.cli.commands import Commands
 from trail.cli.feed import Feed
@@ -32,6 +34,8 @@ from trail.cli.theme import PROMPT, STYLE
 from trail.cli.triage import Triage
 from trail.event import Event
 from trail.trail import Trail
+
+logger = logging.getLogger(__name__)
 
 
 class Console(Node):
@@ -75,11 +79,12 @@ class Console(Node):
         else:
             self.active_triage = Triage(self._trail)
         try:
-            if standalone:
-                await self.active_triage.run()
-            else:
-                async with in_terminal():
+            with log.held():
+                if standalone:
                     await self.active_triage.run()
+                else:
+                    async with in_terminal():
+                        await self.active_triage.run()
         finally:
             self.run.cursor = len(self._trail.events)
             self.active_triage = None
@@ -306,8 +311,9 @@ class Console(Node):
                 warnings.simplefilter("always")
                 try:
                     command.submit(text[len(name):].lstrip())
-                except Exception as error:  # noqa: BLE001
+                except Exception as error:
                     self.feed.error(f"{type(error).__name__}: {error}")
+                    logger.debug('%r failed', text, exc_info=True)
             for warning in caught:
                 self.feed.info(str(warning.message))
         self.run.drain()

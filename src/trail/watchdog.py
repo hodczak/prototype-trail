@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import errno
+import logging
 import os
 import re
 import threading
@@ -189,6 +190,8 @@ EVENT_FILTER: Final = [
     watchdog.events.DirDeletedEvent,
     watchdog.events.DirMovedEvent,
 ]
+
+logger = logging.getLogger(__name__)
 
 
 def enclosing(
@@ -416,6 +419,7 @@ class Watches(UserDict[Path, bool]):
         )
         self.handles[directory] = handle
         self.data[directory] = recursive
+        logger.debug('Placed a watch on %s, recursive: %s', directory, recursive)
 
     def __delitem__(self, directory: Path) -> None:
         handle = self.handles.pop(directory)
@@ -423,6 +427,7 @@ class Watches(UserDict[Path, bool]):
         # the emitter stopped itself if its directory was deleted
         with suppress(KeyError):
             self.session.observer.unschedule(handle)
+        logger.debug('Removed the watch on %s', directory)
 
     def match(self, desired: Mapping[Path, bool]) -> None:
         """
@@ -452,7 +457,7 @@ class Handler(watchdog.events.FileSystemEventHandler):
         self.session = session
 
     def on_any_event(self, event: watchdog.events.FileSystemEvent) -> None:
-        """Handle one event. An exception is queued for the loop, which raises it as a warning."""
+        """Handle one event. An exception is queued for the loop, which logs it."""
         # one exception would kill watchdog's only dispatcher thread, which serves every watch
         try:
             self.handle(event)
@@ -742,6 +747,7 @@ class WatchdogSession(Session):
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
+            logger.debug('Not watching: no asyncio loop is running')
             return False
         if not self._trail.lock.acquire(self):
             return False
@@ -753,6 +759,11 @@ class WatchdogSession(Session):
             self.close()
             self._trail.lock.release(self)
             raise
+        logger.info(
+            'Watching %d directories with %s',
+            len(self.watches),
+            type(self.observer).__name__,
+        )
         return True
 
     def reconcile(self) -> None:
@@ -839,6 +850,9 @@ class WatchdogSession(Session):
                 and time.monotonic() < deadline
         ):
             await asyncio.sleep(0.01)
+        undelivered = observer.event_queue.unfinished_tasks
+        if undelivered:
+            logger.warning('Stopping with %d filesystem events not handled', undelivered)
         await asyncio.to_thread(self.halt)
         self.accesses.close()
         self.put(STOP)
@@ -871,6 +885,7 @@ class WatchdogSession(Session):
         finally:
             self.is_started = False
             self._trail.lock.release(self)
+            logger.info('Stopped watching')
 
     async def run(self) -> None:
         """
@@ -906,6 +921,9 @@ class WatchdogSession(Session):
             if self.consumer is asyncio.current_task():
                 self.close()
             raise
+        except Exception:
+            logger.exception('The watchdog consumer failed')
+            raise
         finally:
             if self.consumer is asyncio.current_task():
                 self.record_open()
@@ -913,8 +931,8 @@ class WatchdogSession(Session):
     def consume(self) -> bool:
         """
         Apply what the run queued, one item at a time, and return True at STOP. A closed access is
-        logged. An arrival is applied to the Trail. An exception from the observer thread is raised
-        as a warning. An event about a watched directory that arrives twice in one call is applied
+        logged. An arrival is applied to the Trail. An exception from the observer thread is logged
+        as an error. An event about a watched directory that arrives twice in one call is applied
         once. Items are taken one at a time so that a `flush` reached from here still finds every
         access queued after it.
         """
@@ -935,7 +953,7 @@ class WatchdogSession(Session):
                 self.record(item)
                 continue
             if isinstance(item, Exception):
-                warnings.warn(f"the watchdog handler failed: {item!r}", stacklevel=2)
+                logger.error('The watchdog handler failed on an event', exc_info=item)
                 continue
             event = self.arrival2event(item)
             if event.is_directory:

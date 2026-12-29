@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import warnings
 from functools import cached_property
@@ -20,6 +21,8 @@ from trail.offtrail import OffTrail
 from trail.ontrail import OnTrail, Scopes
 from trail.util import PathLike, normalize_id
 from trail.watchdog import Watchdog
+
+logger = logging.getLogger(__name__)
 
 
 class JSON(Node):
@@ -275,6 +278,7 @@ class Trail(Node):
         if dir is None:
             self.dir = None
             self.offtrail.default()
+            logger.info('Opened a Trail in memory')
         else:
             dir = Path(dir).expanduser().resolve()
             if dir.name != ".trail":
@@ -295,6 +299,19 @@ class Trail(Node):
             # the replay rebuilt the Dirs that were live, and .ontrail may have changed since
             self.dirs.refresh()
             self.assets.scan()
+            if created:
+                verb = 'Created'
+            else:
+                verb = 'Opened'
+            logger.info(
+                '%s Trail %s in %s: %s, %s, %s',
+                verb,
+                self.id,
+                dir,
+                fmt.plural(len(self.events), 'event'),
+                fmt.plural(len(self.assets), 'asset'),
+                fmt.plural(len(self.dirs), 'dir'),
+            )
             self.watchdog.session.reconcile()
 
     @staticmethod
@@ -310,6 +327,8 @@ class Trail(Node):
             for ceiling in configured.split(os.pathsep)
             if ceiling
         }
+        if ceilings:
+            logger.debug('TRAIL_CEILING_DIRECTORIES stops the search for .trail at %s', configured)
         parents = takewhile(
             lambda parent: parent not in ceilings,
             dir.parents,

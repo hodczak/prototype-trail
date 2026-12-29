@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import ssl
 from collections import Counter
 from collections.abc import Iterator, Mapping
@@ -16,7 +17,7 @@ from jupyter_core.paths import jupyter_runtime_dir
 from tornado.httpclient import HTTPClientError, HTTPRequest
 from tornado.websocket import websocket_connect
 
-from trail import fmt
+from trail import fmt, log
 from trail.details import Detailed
 from trail.jupyter.message import Message, Messages, SkipReason
 
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 
     from trail.asset import Asset
     from trail.jupyter.session import JupyterSession
+
+logger = logging.getLogger(__name__)
 
 # connection state of a server's event feed
 State = Literal[
@@ -192,6 +195,7 @@ class JSONs(Mapping[Path, JSON]):
                 ):
                     # todo: decide whether jupyter server websockets are worth supporting?
                     #   Currently unimplemented because it might double the code length for an unlikeley use case?
+                    logger.debug('Skipped %s: not an object, or served on a Unix socket', path)
                     continue
                 root = data['root_dir']
                 token = data.get('token', '')
@@ -202,7 +206,7 @@ class JSONs(Mapping[Path, JSON]):
                     or not isinstance(token, str)
                     or type(pid) is not int
                 ):
-                    # todo: we should also warn?
+                    logger.warning('Skipped %s: root_dir, token or pid is not valid', path)
                     continue
                 self.data[path] = JSON(
                     path=path,
@@ -213,10 +217,13 @@ class JSONs(Mapping[Path, JSON]):
                     mtime=stat.st_mtime,
                     is_password_protected=bool(data.get('password', False)),
                 )
-            except OSError:
+            except OSError as error:
+                logger.debug('Could not read %s: %s', path, error)
                 self._file_signatures.pop(path, None)
                 self.data.pop(path, None)
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError) as error:
+                # exception text can contain the token
+                logger.warning('Skipped %s: %s', path, type(error).__name__)
                 continue
 
     def __repr__(self) -> str:
@@ -341,6 +348,7 @@ class Server(Detailed):
             and reason == self.last_error
         ):
             return
+        logger.debug('Server #%d: %s -> %s %s', self.number, self.state, state, reason)
         self.state = state
         self.last_error = reason
         self.servers.session._parent.notice(f'jupyter: #{self.number} {state} {reason}'.rstrip())
@@ -400,6 +408,11 @@ class Server(Detailed):
                         self.counts.skipped[SkipReason.RECORD_ERROR] += 1
                         # exception text can contain payloads or credentials from a callback.
                         session._parent.notice(f'jupyter: #{self.number} {type(error).__name__}')
+                        logger.error(
+                            'Could not record a message from server #%d: %s',
+                            self.number,
+                            log.stack(error),
+                        )
             except asyncio.CancelledError:
                 raise
             except HTTPClientError as error:
@@ -413,12 +426,15 @@ class Server(Detailed):
                     self.fail('refused', 'redirect refused')
                     return
                 self.fail('retrying', f'HTTP {error.code}')
-            except ssl.SSLError:
+            except ssl.SSLError as error:
+                logger.debug('Server #%d: %s', self.number, error)
                 self.fail('refused', 'TLS verification failed')
                 return
-            except (OSError, TimeoutError):
+            except (OSError, TimeoutError) as error:
+                logger.debug('Server #%d: %r', self.number, error)
                 self.fail('retrying', 'connection failed')
             except Exception as error:  # noqa: BLE001
+                logger.error('Stopped listening to server #%d: %s', self.number, log.stack(error))
                 self.fail('error', type(error).__name__)
                 return
             finally:
@@ -429,6 +445,7 @@ class Server(Detailed):
             if self.is_stopped:
                 break
             self.fail('retrying', 'connection closed')
+            logger.debug('Server #%d: connecting again in %g s', self.number, delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, self.ceiling)
         self.fail('stopped')
@@ -504,6 +521,7 @@ class Servers(Mapping[str, Server]):
                 self.number += 1
                 server = Server(servers=self, number=self.number, json=info)
                 self.data[url] = server
+                logger.info('Found Jupyter server #%d at %s for %s', self.number, url, info.root)
             if url in jupyter.disconnected:
                 server.close()
             elif server.is_stopped:
