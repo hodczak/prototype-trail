@@ -45,7 +45,7 @@ State = Literal[
     'unsupported',
     # an unexpected error ended the subscription
     'error',
-    # closed by disconnect
+    # closed by `Jupyter.disconnect`
     'disconnected',
     # runtime file or process is gone, or the session ended
     'stopped',
@@ -53,7 +53,13 @@ State = Literal[
 
 
 def normalize_url(url: str) -> str:
-    """Normalize an HTTP(S) URL for use as a server key. Reject invalid URLs."""
+    """
+    Return the URL that identifies a server, with a slash at the end of its path.
+
+    The path is part of the identity because a JupyterHub runs several servers on one host.
+    The slash makes `http://host/base` and `http://host/base/` the same server, and lets API
+    paths be appended to the URL. Raises ValueError if `url` is not a plain HTTP(S) URL.
+    """
     parts = urlsplit(url)
     if (
         parts.scheme not in ('http', 'https')
@@ -69,12 +75,11 @@ def normalize_url(url: str) -> str:
 
 
 class Secret:
-    """A token that is hidden in reprs and cannot be pickled."""
+    """A token for authenticating requests. It is hidden in reprs and cannot be pickled."""
 
     __slots__ = ('value',)
 
     def __init__(self, value: str) -> None:
-        """Hold a token for authenticating requests."""
         # token text, or empty if the server needs none
         self.value = value
 
@@ -89,7 +94,7 @@ class Secret:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class JSON:
-    """Connection details of a Jupyter server, from its runtime file or connect."""
+    """Connection details of a Jupyter server, from its runtime file or `Jupyter.connect`."""
 
     # normalized base URL of the server
     url: str
@@ -97,7 +102,7 @@ class JSON:
     root: Path
     # token for authenticating requests
     token: Secret = field(repr=False, compare=False)
-    # runtime file the details came from, or None for a server added with connect
+    # runtime file the details came from, or None if they came from `Jupyter.connect`
     path: Path | None = None
     # process id of the server, from the runtime file
     pid: int | None = None
@@ -119,7 +124,10 @@ class JSON:
     @property
     def is_running(self) -> bool:
         """
-        True if the server process is alive. Always True for a server added with connect.
+        Whether the server process is alive.
+
+        Always True for a server added with `Jupyter.connect`. Trail does not know its process
+        ID, since the server can be in a container or on another machine.
 
         False if the runtime file has no valid PID, the process has exited or is a zombie,
         or the PID was reused by a process started after the runtime file was written.
@@ -257,7 +265,7 @@ class Server(Detailed):
 
     # collection that holds this server
     servers: Servers = field(repr=False)
-    # order in which the session found the server, starting at 1
+    # number that `Servers` gives the server, starting at 1. Notices show it
     number: int
     # connection details the server was found with
     json: JSON
@@ -323,7 +331,10 @@ class Server(Detailed):
 
     def locate(self, document_path: str) -> Path | None:
         """
-        Resolve a server path below its root, or return None if it escapes the root.
+        Return the absolute path of a file that the server names relative to its root.
+
+        Returns None if the path could lead outside the root. That is an absolute path, or one
+        that contains `..`, a backslash, a colon or a NUL character.
         """
         path = PurePosixPath(document_path)
         if (
@@ -358,7 +369,14 @@ class Server(Detailed):
             state: State = 'disconnected',
             reason: str = '',
     ) -> None:
-        """Close the feed and set the state."""
+        """
+        Close the feed and set the state, which says why it closed.
+
+        - `disconnected`: the user called `Jupyter.disconnect`.
+        - `stopped`: the server or the session ended, or the server's details changed.
+        - `available`: the server serves no file that Trail tracks, or the user called
+          `Jupyter.connect` again and the feed is about to reopen.
+        """
         if self.socket is not None:
             self.socket.close()
             self.socket = None
@@ -399,6 +417,7 @@ class Server(Detailed):
                 while True:
                     text = await socket.read_message()
                     if text is None:
+                        # connection has closed
                         break
                     try:
                         message = Message.from_text(self, text)

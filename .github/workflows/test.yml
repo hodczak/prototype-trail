@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest and windows-latest are disabled until their compatibility PRs
+        # We don't support MacOS or Windows (yet)
         os: ["ubuntu-latest"]
     runs-on: "${{ matrix.os }}"
     steps:

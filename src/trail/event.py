@@ -100,7 +100,12 @@ class Event(Detailed):
         *,
         replay: bool = False,
     ) -> Entry | None:
-        """Append the event unless replaying and return its asset or directory."""
+        """
+        Append the event to the log and return its asset or directory.
+
+        `replay` is True while Trail rebuilds its state from the saved log. The event is then
+        already in the log and is not appended again.
+        """
         if not replay:
             trail.events.append(self)
         return self.entry

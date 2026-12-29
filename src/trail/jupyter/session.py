@@ -16,7 +16,11 @@ logger = logging.getLogger(__name__)
 
 
 class JupyterSession(Session):
-    """The run that discovers Jupyter servers and listens to their feeds."""
+    """
+    Discovers Jupyter servers and listens to their event feeds while Trail records.
+
+    A session lasts from `start` to `close` or `stop`. See `Session`.
+    """
 
     # Jupyter instance that owns the session
     _parent: Jupyter
@@ -27,13 +31,13 @@ class JupyterSession(Session):
 
     @cached_property
     def servers(self) -> Servers:
-        """The Jupyter servers of the run."""
+        """The Jupyter servers found or added during the session."""
         out = Servers(self)
         return out
 
     @property
     def is_active(self) -> bool:
-        """Whether the discovery task is alive."""
+        """Whether the session is discovering servers."""
         is_active = (
             bool(self)
             and self.task is not None

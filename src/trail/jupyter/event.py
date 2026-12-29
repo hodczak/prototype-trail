@@ -9,7 +9,7 @@ from trail.event import Event
 
 
 def intern(value: Any) -> Any:
-    """Copy nested dictionaries and lists, interning dictionary keys."""
+    """Copy nested dictionaries and lists, recursively interning dictionary keys."""
     if isinstance(value, dict):
         out = {
             sys.intern(key): intern(item)
@@ -53,6 +53,8 @@ class JupyterEvent(Event):
             if known is not None:
                 is_same_module = known.__module__ == cls.__module__
                 is_same_name = known.__qualname__ == cls.__qualname__
+                # `@dataclass(slots=True)` replaces a class with a copy that has `__slots__`.
+                # Both register, so the copy is not a duplicate
                 is_dataclass_replacement = (
                     '__slots__' in cls.__dict__
                     and '__dataclass_fields__' in cls.__dict__

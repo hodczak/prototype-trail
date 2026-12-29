@@ -23,7 +23,7 @@ class Jupyter(Node):
 
     # called with status text, such as a server's state change
     on_notice: Callable[[str], None] | None = None
-    # called with each message a server keeps
+    # called with each message a server emits, except those about files outside the project
     on_message: Callable[[Message], None] | None = None
 
     def __init__(self, parent: Trail) -> None:
@@ -51,13 +51,13 @@ class Jupyter(Node):
 
     @cached_property
     def manual(self) -> dict[str, JSON]:
-        """Servers added with connect, by URL."""
+        """Servers added with `connect`, by URL."""
         out = {}
         return out
 
     @cached_property
     def disconnected(self) -> set[str]:
-        """URLs excluded from automatic reconnection."""
+        """URLs passed to `disconnect`. Trail ignores these servers until `connect` is called."""
         out = set()
         return out
 
@@ -95,7 +95,7 @@ class Jupyter(Node):
             server.close()
 
     def overlaps(self, root: Path) -> bool:
-        """Whether a server rooted at root can name a file that Trail tracks."""
+        """Whether a server rooted at `root` can serve a file that Trail tracks."""
         out = any(
             root == entry.path
             or entry.path.is_relative_to(root)
@@ -113,7 +113,7 @@ class Jupyter(Node):
         return out
 
     def is_inside(self, folder: Path) -> bool:
-        """Whether files in folder belong to the project."""
+        """Whether files in `folder` belong to the project."""
         out = any(
             folder == entry.path
             or (
@@ -125,7 +125,7 @@ class Jupyter(Node):
         return out
 
     def notice(self, text: str) -> None:
-        """Pass status text to on_notice. A failing callback is only logged."""
+        """Pass status text to `self.on_notice`. A failing callback is logged."""
         if self.on_notice is not None:
             try:
                 self.on_notice(text)
@@ -133,7 +133,7 @@ class Jupyter(Node):
                 logger.error('The on_notice callback failed: %s', log.stack(error))
 
     def message(self, message: Message) -> None:
-        """Pass a kept message to on_message. A failing callback is only logged."""
+        """Pass a message to `self.on_message`. A failing callback is logged."""
         if self.on_message is not None:
             try:
                 self.on_message(message)

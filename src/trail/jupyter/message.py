@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 class SkipReason(StrEnum):
-    """Why a feed message was skipped."""
+    """Why a message on the event feed was skipped."""
 
     # message text is not a JSON object with a schema id
     INVALID_MESSAGE = 'invalid message'
@@ -50,9 +50,9 @@ class SkipReason(StrEnum):
 
 @dataclass(kw_only=True, slots=True, repr=False)
 class Message(Detailed):
-    """One message from a server's feed, with what became of it."""
+    """One message from a server's event feed, with what became of it."""
 
-    # arrival number on the server, unchanged when older messages drop
+    # position among all messages received from the server, starting at 1
     number: int
     # arrival time
     timestamp: datetime
@@ -70,7 +70,7 @@ class Message(Detailed):
     skip_reason: SkipReason | Literal[''] = ''
     # tracked asset of the map file, or None
     asset: Asset | None = field(default=None, repr=False)
-    # event it became part of, or None
+    # event this message became part of, or None if the message was skipped
     event: JupyterEvent | None = None
 
     @classmethod
