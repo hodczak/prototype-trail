@@ -1,0 +1,72 @@
+"$id": "https://schema.jupytergis.org/events/feature/v1"
+version: "1"
+title: "JupyterGIS feature event"
+description: "A feature was drawn on a JupyterGIS map in the GUI."
+type: "object"
+required:
+  - "verb"
+  - "object"
+properties:
+  subject:
+    title: "Subject"
+    description: "The performer of `verb`. Client ID of acting user, if available."
+    type: "string"
+  verb:
+    title: "Verb"
+    description: "What happened to the feature."
+    enum:
+      - "drawn"
+  object:
+    title: "Object"
+    description: "The thing that `verb` was performed on."
+    type: "object"
+    required:
+      - "document_path"
+      - "layer_id"
+      - "new"
+    properties:
+      document_path:
+        title: "Document path"
+        description: "The path of the `.jGIS` document, or `null` if ephemeral."
+        type: ["string", "null"]
+      layer_id:
+        title: "Layer ID"
+        description: "The ID of the layer the feature was drawn in."
+        type: "string"
+      new:
+        title: "New value"
+        description: "The drawn feature as the layer's source stores it, a GeoJSON Feature."
+        type: "object"
+        required:
+          - "type"
+          - "geometry"
+          - "properties"
+        properties:
+          type:
+            title: "Type"
+            description: "The GeoJSON object type."
+            enum:
+              - "Feature"
+          geometry:
+            title: "Geometry"
+            description: "The drawn shape, in longitude and latitude (EPSG:4326)."
+            type: "object"
+            required:
+              - "type"
+              - "coordinates"
+            properties:
+              type:
+                title: "Geometry type"
+                description: "The kind of shape that was drawn."
+                enum:
+                  - "Point"
+                  - "LineString"
+                  - "Polygon"
+              coordinates:
+                title: "Coordinates"
+                description: "The shape's coordinates, nested as GeoJSON defines for its type."
+                type: "array"
+          properties:
+            title: "Properties"
+            description: "The feature's attributes, including those JupyterGIS adds, such as `_id`."
+            type: "object"

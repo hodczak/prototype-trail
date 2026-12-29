@@ -17,7 +17,13 @@ from trail.cli.console import Console
 from trail.cli.render import Renderer
 from trail.event import Event
 from trail.jupyter.event import JupyterEvent
-from trail.jupyter.layer import LayerEvent, LayerV1Event, SourceV1Event, _summary
+from trail.jupyter.layer import (
+    FeatureV1Event,
+    LayerEvent,
+    LayerV1Event,
+    SourceV1Event,
+    _summary,
+)
 from trail.jupyter.message import Message
 from trail.jupyter.notebook import ContentsServiceV1Event
 from trail.jupyter.page import DocumentV1Event, ModeV1Event, ViewportV1Event
@@ -25,6 +31,7 @@ from trail.jupyter.server import Server
 
 from .conftest import (
     MAP_SCHEMA,
+    feature_event_json,
     layer_event_json,
     map_event_json,
     mode_event_json,
@@ -35,7 +42,7 @@ from .conftest import (
 
 @pytest.mark.parametrize(
     'name',
-    ['document', 'layer', 'source', 'mode', 'viewport', 'contents_service'],
+    ['document', 'layer', 'source', 'feature', 'mode', 'viewport', 'contents_service'],
 )
 def test_schema_registry_and_roundtrip(
         name: str,
@@ -62,6 +69,16 @@ def test_schema_registry_and_roundtrip(
                 source_id='S1',
                 old=source_reference_dict('a.geojson'),
                 new=source_reference_dict('b.geojson'),
+            )
+        elif name == 'feature':
+            verb = 'drawn'
+            obj.update(
+                layer_id='L1',
+                new={
+                    'type': 'Feature',
+                    'geometry': {'type': 'Point', 'coordinates': [-122.26, 37.87]},
+                    'properties': {'_id': 'feature-1'},
+                },
             )
         elif name == 'mode':
             verb = 'changed'
@@ -367,6 +384,7 @@ def test_classes_are_registered_before_replay() -> None:
     assert Event.classes['ViewportV1Event'] is ViewportV1Event
     assert Event.classes['ContentsServiceV1Event'] is ContentsServiceV1Event
     assert Event.classes['SourceV1Event'] is SourceV1Event
+    assert Event.classes['FeatureV1Event'] is FeatureV1Event
     assert Event.classes['ModeV1Event'] is ModeV1Event
 
 
@@ -464,6 +482,51 @@ def test_mode_labels_and_selection(
     assert Renderer.verb(event) == 'changed'
     assert list(trail.events.select('mode=identifying')) == [event]
     assert trail.events.select('previous=identifying').ids == [second.event.id]
+
+
+def test_drawn_polygon_shows_its_place_and_attributes(
+        trail: Trail,
+        server: Server,
+) -> None:
+    ring = [[-122.27, 37.86], [-122.25, 37.86], [-122.26, 37.88], [-122.27, 37.86]]
+    geometry = dict(type='Polygon', coordinates=[ring])
+    text = feature_event_json(geometry, properties={'label': 'campus'})
+    message: Message = receive_and_record(server, text)
+    event = message.event
+    assert isinstance(event, FeatureV1Event)
+    assert not event.is_shared
+    assert event.coordinates == [ring]
+    rows = dict(event.details())
+    assert rows['verb'] == 'drawn'
+    assert rows['layer_id'] == 'L1'
+    assert rows['geometry_type'] == 'Polygon'
+    assert rows['extent'] == [-122.27, 37.86, -122.25, 37.88]
+    assert rows['attributes'] == {'label': 'campus'}
+    assert 'coordinates' not in rows
+    reopened = Trail(trail.dir)
+    rebuilt = reopened.events[event.id]
+    assert isinstance(rebuilt, FeatureV1Event)
+    assert rebuilt.coordinates == [ring]
+
+
+def test_drawn_point_shows_its_coordinates_and_is_selectable(
+        trail: Trail,
+        server: Server,
+) -> None:
+    point = dict(type='Point', coordinates=[-122.26, 37.87])
+    line = dict(type='LineString', coordinates=[[-122.27, 37.86], [-122.25, 37.88]])
+    first: Message = receive_and_record(server, feature_event_json(point))
+    second: Message = receive_and_record(server, feature_event_json(line))
+    event = first.event
+    assert isinstance(event, FeatureV1Event)
+    rows = dict(event.details())
+    assert rows['coordinates'] == [-122.26, 37.87]
+    assert 'extent' not in rows
+    assert 'attributes' not in rows
+    assert Renderer.verb(event) == 'drawn'
+    assert trail.events.select('geometry_type=Point').ids == [event.id]
+    assert trail.events.select('geometry_type=LineString').ids == [second.event.id]
+    assert len(trail.events.select('cls=FeatureEvent layer_id=L1')) == 2
 
 
 def test_baseline_history_replays(

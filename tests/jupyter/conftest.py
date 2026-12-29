@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from trail import Trail
-from trail.jupyter.layer import LayerV1Event, SourceV1Event
+from trail.jupyter.layer import FeatureV1Event, LayerV1Event, SourceV1Event
 from trail.jupyter.message import Message
 from trail.jupyter.page import DocumentV1Event, ModeV1Event
 from trail.jupyter.server import Secret, Server, ServerInfo
@@ -115,6 +115,43 @@ def source_event_json(
         verb=verb,
         object=obj,
         **extra,
+    )
+    out = json.dumps(payload)
+    return out
+
+
+def feature_event_json(
+        geometry: dict[str, object],
+        properties: dict[str, object] | None = None,
+        path: str | None = 'map.jGIS',
+) -> str:
+    """
+    The JSON text of the event for a feature drawn in layer `L1`.
+
+    `properties` join those JupyterGIS adds to each drawn feature.
+    """
+    if properties is None:
+        properties = {}
+    added = {
+        '_id': 'feature-1',
+        '_createdAt': '2026-12-28T18:00:00.000Z',
+        '_creatorClientId': '42',
+        '_fromDrawTool': True,
+    }
+    feature = dict(
+        type='Feature',
+        geometry=geometry,
+        properties=added | properties,
+    )
+    payload = dict(
+        schema_id=FeatureV1Event.schema,
+        subject='42',
+        verb='drawn',
+        object={
+            'document_path': path,
+            'layer_id': 'L1',
+            'new': feature,
+        },
     )
     out = json.dumps(payload)
     return out

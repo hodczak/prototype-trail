@@ -1,6 +1,14 @@
 from trail.jupyter.event import JupyterEvent
 from trail.jupyter.jupyter import Jupyter
-from trail.jupyter.layer import LayerEvent, LayerV1Event, Source, SourceEvent, SourceV1Event
+from trail.jupyter.layer import (
+    FeatureEvent,
+    FeatureV1Event,
+    LayerEvent,
+    LayerV1Event,
+    Source,
+    SourceEvent,
+    SourceV1Event,
+)
 from trail.jupyter.notebook import ContentsServiceV1Event, ExecutionEvent, KernelSessionEvent
 from trail.jupyter.page import (
     DocumentEvent,
@@ -17,6 +25,8 @@ __all__ = [
     'DocumentEvent',
     'DocumentV1Event',
     'ExecutionEvent',
+    'FeatureEvent',
+    'FeatureV1Event',
     'Jupyter',
     'JupyterEvent',
     'KernelSessionEvent',

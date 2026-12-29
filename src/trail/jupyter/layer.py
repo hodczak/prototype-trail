@@ -510,3 +510,121 @@ class SourceEvent(JupyterEvent):
 @dataclass(kw_only=True, slots=True, repr=False)
 class SourceV1Event(SourceEvent):
     schema: ClassVar[str] = 'https://schema.jupytergis.org/events/source/v1'
+
+
+def _positions(coordinates: object) -> Iterator[list[float]]:
+    # ai: review docstring
+    """Yield each `[lon, lat]` position in the nested coordinates of a GeoJSON shape."""
+    if (
+        not isinstance(coordinates, list)
+        or not coordinates
+    ):
+        return
+    if isinstance(coordinates[0], list):
+        for item in coordinates:
+            yield from _positions(item)
+    else:
+        yield coordinates
+
+
+@dataclass(kw_only=True, slots=True, repr=False)
+class FeatureEvent(JupyterEvent):
+    # ai: review docstring
+    """
+    A feature the user drew in a map layer.
+
+    `data` holds the whole feature as GeoJSON. Coordinates are longitude and latitude.
+    """
+
+    is_shared: ClassVar[bool] = False
+    selectable: ClassVar[tuple[str, ...]] = ('verb', 'layer_id', 'geometry_type', 'extent')
+    # properties JupyterGIS adds to each drawn feature
+    reserved: ClassVar[frozenset[str]] = frozenset({
+        '_id', '_createdAt', '_creatorClientId', '_fromDrawTool',
+    })
+
+    @property
+    def layer_id(self) -> str | None:
+        # ai: review docstring
+        """The ID of the layer the feature was drawn in, or None if the message omits it."""
+        out = (
+            self.data
+            .get('object', {})
+            .get('layer_id')
+        )
+        return out
+
+    @property
+    def geometry_type(self) -> str | None:
+        # ai: review docstring
+        """The kind of shape: Point, LineString or Polygon."""
+        out = (
+            self.data
+            .get('object', {})
+            .get('new', {})
+            .get('geometry', {})
+            .get('type')
+        )
+        return out
+
+    @property
+    def coordinates(self) -> list | None:
+        # ai: review docstring
+        """The coordinates of the shape, nested as GeoJSON defines for its type."""
+        out = (
+            self.data
+            .get('object', {})
+            .get('new', {})
+            .get('geometry', {})
+            .get('coordinates')
+        )
+        return out
+
+    @property
+    def extent(self) -> list[float] | None:
+        # ai: review docstring
+        """The bounds of the shape as `[min_lon, min_lat, max_lon, max_lat]`."""
+        positions = list(_positions(self.coordinates))
+        if not positions:
+            return None
+        lons = [position[0] for position in positions]
+        lats = [position[1] for position in positions]
+        out = [min(lons), min(lats), max(lons), max(lats)]
+        return out
+
+    @property
+    def attributes(self) -> dict[str, object]:
+        # ai: review docstring
+        """The attributes the user gave the feature, without those JupyterGIS adds."""
+        properties = (
+            self.data
+            .get('object', {})
+            .get('new', {})
+            .get('properties', {})
+        )
+        out = {
+            name: value
+            for name, value in properties.items()
+            if name not in self.reserved
+        }
+        return out
+
+    def details(self) -> Iterator[tuple[str, object]]:
+        # ai: review docstring
+        """Include the layer, the shape, its place on the map and its attributes."""
+        yield from JupyterEvent.details(self)
+        for name in ('layer_id', 'geometry_type'):
+            value = getattr(self, name)
+            if value is not None:
+                yield name, value
+        if self.geometry_type == 'Point':
+            yield 'coordinates', self.coordinates
+        elif self.extent is not None:
+            yield 'extent', self.extent
+        if self.attributes:
+            yield 'attributes', self.attributes
+
+
+@dataclass(kw_only=True, slots=True, repr=False)
+class FeatureV1Event(FeatureEvent):
+    schema: ClassVar[str] = 'https://schema.jupytergis.org/events/feature/v1'
