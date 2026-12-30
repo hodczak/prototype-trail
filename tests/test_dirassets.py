@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -36,12 +35,12 @@ class TestDirAssets:
             yield root
 
     @staticmethod
-    def names_matching_children(
+    def names_matching_member_pattern(
             asset: DirAsset,
             names: list[str],
     ) -> list[str]:
-        """The names the asset's `children` pattern fully matches, ignoring case."""
-        pattern = re.compile(asset.children, re.IGNORECASE)
+        """The names the asset's `member_pattern` fully matches."""
+        pattern = asset.member_pattern
         return [
             name
             for name in names
@@ -107,7 +106,7 @@ class TestDirAssets:
             assert restored.assets[root / 'cube.zarr'].id == cube.id
             assert type(restored.assets[csv.id]) is Asset
 
-    def test_children_match_the_files_of_each_format(self) -> None:
+    def test_member_patterns_match_the_files_of_each_format(self) -> None:
         zarr = DirAsset(path=Path('/data/cube.zarr'))
         names = [
             '0',
@@ -126,12 +125,12 @@ class TestDirAssets:
             '.DS_Store',
             'notes.md',
         ]
-        assert self.names_matching_children(zarr, names + leftovers) == names
+        assert self.names_matching_member_pattern(zarr, names + leftovers) == names
 
         n5 = DirAsset(path=Path('/data/cube.n5'))
         names = ['0', '17', 'attributes.json']
         leftovers = [f'attributes.json{PARTIAL}', '0.0']
-        assert self.names_matching_children(n5, names + leftovers) == names
+        assert self.names_matching_member_pattern(n5, names + leftovers) == names
 
         gdb = DirAsset(path=Path('/data/roads.gdb'))
         names = [
@@ -155,7 +154,7 @@ class TestDirAssets:
             '_gdb.host.1234.5678.wr.lock',
             '_gdb.host.1234.5678.ed.lock',
         ]
-        assert self.names_matching_children(gdb, names + leftovers) == names
+        assert self.names_matching_member_pattern(gdb, names + leftovers) == names
 
         safe = DirAsset(path=Path('/data/S2A_MSIL2A.SAFE'))
         names = [
@@ -174,17 +173,17 @@ class TestDirAssets:
             'MTD_MSIL2A.xml.aux.xml',
             '.DS_Store',
         ]
-        assert self.names_matching_children(safe, names + leftovers) == names
+        assert self.names_matching_member_pattern(safe, names + leftovers) == names
 
         table = DirAsset(path=Path('/data/table'))
-        assert table.children == EVERYTHING
-        assert self.names_matching_children(table, leftovers) == leftovers
+        assert table.member_pattern == EVERYTHING
+        assert self.names_matching_member_pattern(table, leftovers) == leftovers
 
-    def test_tracking_a_child_of_a_dirasset_is_refused(self) -> None:
+    def test_tracking_a_member_of_a_dirasset_is_refused(self) -> None:
         with self.folder_with_zarr_cube_and_tables() as root:
             cube = root / 'cube.zarr'
             trail = Trail(root, ontrail=None)
-            # a directory whose suffix makes it a dirasset holds its children before it is tracked
+            # a directory whose suffix makes it a dirasset holds its members before it is tracked
             with pytest.raises(ValueError, match='part of'):
                 trail.ontrail(cube / 'zarr.json')
             trail.ontrail(cube)
@@ -197,7 +196,7 @@ class TestDirAssets:
                 trail.ontrail(table.path / 'part-0.csv')
             assert len(trail.assets) == 2
 
-    def test_a_file_that_is_not_a_child_can_be_tracked(self) -> None:
+    def test_a_file_that_is_not_a_member_can_be_tracked(self) -> None:
         with self.folder_with_zarr_cube_and_tables() as root:
             cube = root / 'cube.zarr'
             notes = cube / 'notes.md'
@@ -208,7 +207,7 @@ class TestDirAssets:
             assert type(asset) is Asset
             assert trail.assets[notes] is asset
 
-    def test_tracking_a_directory_untracks_its_children(self) -> None:
+    def test_tracking_a_directory_untracks_its_members(self) -> None:
         with self.folder_with_zarr_cube_and_tables() as root:
             table = root / 'table'
             trail = Trail(root, ontrail=None)

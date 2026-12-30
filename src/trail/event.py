@@ -492,7 +492,7 @@ class DirAssetAccessEvent(WatchdogEvent):
     """
     One access to a dirasset. It covers what happened inside the dirasset from `started` to its last
     event, which is its `timestamp`. It is inferred from many filesystem events, so it is always
-    synthetic. `count` holds the events of each type that were counted for the dirasset's children.
+    synthetic. `count` holds the events of each type that were counted for the dirasset's members.
     It counts the events the watchdog delivered, not the files read or written. `event_type` is
     `opened` if only opens were counted, and `modified` otherwise.
 

@@ -518,14 +518,14 @@ class Handler(watchdog.events.FileSystemEventHandler):
         """
         Count an event inside a dirasset into its access. Returns True if nothing of the event is
         left to queue.
-        - A file whose name matches the dirasset's children counts as its own event type.
-        - A rename onto a child name, from inside the dirasset, counts as `modified`. This is how
+        - A file whose name matches the dirasset's members counts as its own event type.
+        - A rename onto a member name, from inside the dirasset, counts as `modified`. This is how
           temporary files land.
-        - A rename between two child names counts as `moved`.
-        - A rename away from a child name counts as `deleted`.
+        - A rename between two member names counts as `moved`.
+        - A rename away from a member name counts as `deleted`.
         - A folder moved counts once as `moved`. Any other folder event inside is dropped, since the
           file events say the same.
-        - A file that is not a child is queued like any other.
+        - A file that is not a member is queued like any other.
         """
         session = self.session
         # read once, since the loop may publish new roots meanwhile
@@ -545,7 +545,7 @@ class Handler(watchdog.events.FileSystemEventHandler):
         if event.event_type != 'moved':
             if event.is_directory:
                 return True
-            if not self.is_child(roots[source_root], source):
+            if not self.is_member(roots[source_root], source):
                 return False
             accesses.count(roots[source_root][0], event.event_type, at, seen)
             return True
@@ -558,40 +558,40 @@ class Handler(watchdog.events.FileSystemEventHandler):
                 source_root is not None
                 and destination_root is not None
             )
-        is_source_child = (
+        is_source_member = (
             source_root is not None
-            and self.is_child(roots[source_root], source)
+            and self.is_member(roots[source_root], source)
         )
-        is_destination_child = (
+        is_destination_member = (
             destination_root is not None
-            and self.is_child(roots[destination_root], destination)
+            and self.is_member(roots[destination_root], destination)
         )
         if (
-            is_source_child
-            and is_destination_child
+            is_source_member
+            and is_destination_member
             and source_root == destination_root
         ):
             accesses.count(roots[source_root][0], 'moved', at, seen)
             return True
-        if is_source_child:
+        if is_source_member:
             accesses.count(roots[source_root][0], 'deleted', at, seen)
-        if is_destination_child:
+        if is_destination_member:
             accesses.count(roots[destination_root][0], 'modified', at, seen)
         # a file moved from outside every dirasset may be a tracked asset that has to follow
         return (
             source_root is not None
-            and is_destination_child
+            and is_destination_member
         )
 
     @staticmethod
-    def is_child(
+    def is_member(
             root: tuple[str, re.Pattern[str]],
             path: str,
     ) -> bool:
-        """Whether a path's name matches the children of a dirasset, given as its id and pattern."""
-        _, children = root
+        """Whether a path's name matches the members of a dirasset, given as its id and pattern."""
+        _, member_pattern = root
         name = os.path.basename(path)
-        return children.fullmatch(name) is not None
+        return member_pattern.fullmatch(name) is not None
 
     def is_ignored_directory(
             self,
@@ -666,7 +666,7 @@ class WatchdogSession(Session):
     # the watched paths and the ignore rules, published by the loop
     protected: frozenset[Path]
     ignore_rule: Callable[[Path, bool], str | None] | None
-    # the root of each dirasset, with its id and its children, published by the loop
+    # the root of each dirasset, with its id and member pattern, published by the loop
     roots: dict[str, tuple[str, re.Pattern[str]]]
     accesses: Accesses
     consumer: asyncio.Task[None] | None
@@ -793,14 +793,14 @@ class WatchdogSession(Session):
         """
         Hand the handler what it reads on the observer thread:
 
-        - `roots`, the root of each dirasset with its id and its children.
+        - `roots`, the root of each dirasset with its id and member pattern.
         - `protected`, the watched directories and parents of tracked assets.
         - `ignore_rule`, the rules and Dir roots that decide ignored directories.
 
         Each value is replaced whole, never changed in place.
         """
         self.roots = {
-            str(asset.path): (asset.id, re.compile(asset.children, re.IGNORECASE))
+            str(asset.path): (asset.id, asset.member_pattern)
             for asset in self._trail.assets
             if isinstance(asset, DirAsset)
         }

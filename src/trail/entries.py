@@ -148,7 +148,7 @@ class Entries(Node):
             or path in self.offtrailed
             or self.is_metadata(path)
             or not trail.dirs.tracks(path)
-            or assets.is_child(path)
+            or assets.is_member(path)
         ):
             return False
         directory = (

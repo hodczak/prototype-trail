@@ -19,9 +19,15 @@ if TYPE_CHECKING:
     from trail.watchdog import Access
 
 # a directory tracked with `ontrail DIR` holds everything in it
-EVERYTHING: Final = r'.*'
+EVERYTHING: Final = re.compile(r'.*')
 
 logger = logging.getLogger(__name__)
+
+
+def compile_member_pattern(pattern: str) -> re.Pattern[str]:
+    """Compile a pattern of file names. Case, whitespace and `#` comments in it are ignored."""
+    out = re.compile(pattern, re.VERBOSE | re.IGNORECASE)
+    return out
 
 
 @dataclass(kw_only=True, eq=False, repr=False)
@@ -199,21 +205,33 @@ class Asset(Entry):
 class DirAsset(Asset):
     """
     A directory tracked as one dataset, such as a zarr store, a file geodatabase or a Sentinel
-    product. Its contents are never walked. Files inside it whose names match `children` are part of
-    it. Their events are counted into its access.
+    product. Its contents are never walked. Files inside it whose names match `member_pattern` are
+    its members. Their events are counted into its access.
     """
-    # the names of the files that are part of a dirasset, by the dirasset's suffix. A name is
-    # matched whole, ignoring case. Anything else inside, such as a temporary or lock file, is not
-    # part of it
-    suffix2children: ClassVar[dict[str, str]] = {
-        '.zarr': r'\d+(?:\.\d+)*|zarr\.json|\.z(?:array|attrs|group|metadata)',
-        '.n5': r'\d+|attributes\.json',
-        '.gdb': (
-            r'a[0-9a-f]{8}(?:\.(?!_compress\.)[^.]+)?'
-            r'\.(?:gdbtable|gdbtablx|gdbindexes|spx|atx|freelist|horizon)'
-            r'|gdb|timestamps'
-        ),
-        '.safe': r'.+(?<!\.aux)\.(?:jp2|xml|safe|tiff?|gml|html?|xsd|png|jpe?g|kml|json)',
+    # the pattern of the names of a dirasset's members, by the dirasset's suffix. Members are the
+    # files that are part of it, at any depth. A name is matched whole, ignoring case. Anything else
+    # inside, such as a temporary or lock file, is not a member
+    suffix2member_pattern: ClassVar[dict[str, re.Pattern[str]]] = {
+        '.zarr': compile_member_pattern(r'''
+            \d+ (\.\d+)*                             # chunk: 0, 1.2.3
+            | zarr\.json                             # v3 metadata
+            | \.z(array | attrs | group | metadata)  # v2 metadata: .zarray
+        '''),
+        '.n5': compile_member_pattern(r'''
+            \d+                                      # chunk: 0
+            | attributes\.json                       # metadata
+        '''),
+        '.gdb': compile_member_pattern(r'''
+            a[0-9a-f]{8}                             # table: a00000009
+            (\. (?!_compress\.) [^.]+)?              # index: .spatial, but not REPACK's ._compress
+            \.(gdbtable | gdbtablx | gdbindexes | spx | atx | freelist | horizon)
+            | gdb
+            | timestamps
+        '''),
+        '.safe': compile_member_pattern(r'''
+            .+ (?<!\.aux)                            # any name, but not GDAL's B02.jp2.aux.xml
+            \.(jp2 | xml | safe | tiff? | gml | html? | xsd | png | jpe?g | kml | json)
+        '''),
     }
 
     is_directory: bool = field(default=True, repr=False)
@@ -228,7 +246,7 @@ class DirAsset(Asset):
         >>> DirAsset.is_match(Path('cube.zarr'))
         True
         """
-        out = path.suffix.lower() in cls.suffix2children
+        out = path.suffix.lower() in cls.suffix2member_pattern
         return out
 
     def _register(self) -> Self:
@@ -253,15 +271,15 @@ class DirAsset(Asset):
         self.inode = (metadata.st_dev, metadata.st_ino)
 
     @property
-    def children(self) -> str:
+    def member_pattern(self) -> re.Pattern[str]:
         """
         The pattern that matches the names of files in the dirasset. A directory tracked with
         `ontrail DIR` holds everything in it.
 
-        >>> self.children
-        '\\d+(?:\\.\\d+)*|zarr\\.json|\\.z(?:array|attrs|group|metadata)'
+        >>> self.member_pattern.fullmatch('1.2.3')
+        <re.Match object; span=(0, 5), match='1.2.3'>
         """
-        out = self.suffix2children.get(self.path.suffix.lower(), EVERYTHING)
+        out = self.suffix2member_pattern.get(self.path.suffix.lower(), EVERYTHING)
         return out
 
     @property
@@ -413,11 +431,11 @@ class Assets(EntryCollection[Asset]):
     def _absorb(self, dirasset: DirAsset) -> None:
         """
         Untrack the tracked assets inside a directory that is about to be tracked whole, if their
-        names match its children. They become part of the directory. A warning says how many, such
+        names match its members. They become part of the directory. A warning says how many, such
         as "tracking table whole untracks 1 asset inside it".
         """
         root = dirasset.path
-        pattern = re.compile(dirasset.children, re.IGNORECASE)
+        pattern = dirasset.member_pattern
         inside = [
             asset.path
             for asset in self
@@ -534,7 +552,7 @@ class Assets(EntryCollection[Asset]):
     def holder(self, path: Path) -> Path | None:
         """
         Returns the root of the dirasset that contains the path, or None. The nearest dirasset above
-        the path contains it if the path's name matches the dirasset's children. A directory with a
+        the path contains it if the path's name matches the dirasset's members. A directory with a
         dirasset suffix counts even if it is not tracked.
 
         >>> project: Path
@@ -546,17 +564,17 @@ class Assets(EntryCollection[Asset]):
         for parent in path.parents:
             asset = path2entry.get(parent)
             if isinstance(asset, DirAsset):
-                pattern = asset.children
+                pattern = asset.member_pattern
             elif DirAsset.is_match(parent):
-                pattern = DirAsset.suffix2children[parent.suffix.lower()]
+                pattern = DirAsset.suffix2member_pattern[parent.suffix.lower()]
             else:
                 continue
-            if re.fullmatch(pattern, path.name, re.IGNORECASE):
+            if pattern.fullmatch(path.name):
                 return parent
             return None
         return None
 
-    def is_child(self, path: Path) -> bool:
+    def is_member(self, path: Path) -> bool:
         """Whether the path is part of a dirasset. `holder` returns that dirasset's root."""
         out = self.holder(path) is not None
         return out
