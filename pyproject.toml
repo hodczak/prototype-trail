@@ -46,6 +46,12 @@ dev = [
     "pyyaml>=6",
     "ruff>=0.16.8",
 ]
+# libraries that tests use to read and write real files. Trail never imports them, and `dev` leaves
+# them out. Tests that need a missing one are skipped. The `formats` job in CI installs them
+test-formats = [
+    "geopandas>=1",
+    "zarr>=2.18",
+]
 
 [tool.ruff]
 line-length = 100

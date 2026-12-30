@@ -112,6 +112,9 @@ class TestDirAssets:
             '0',
             '0.0.0',
             '12.3',
+            'c',
+            'c.0',
+            'c.1.23.45',
             'zarr.json',
             'ZARR.JSON',
             '.zarray',
@@ -122,6 +125,10 @@ class TestDirAssets:
         leftovers = [
             f'0.0.0{PARTIAL}',
             f'zarr.json{PARTIAL}',
+            f'c{PARTIAL}',
+            f'c.0.0{PARTIAL}',
+            'c.',
+            'c.txt',
             '.DS_Store',
             'notes.md',
         ]

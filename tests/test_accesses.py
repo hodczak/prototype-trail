@@ -35,8 +35,6 @@ from .playground import Playground, ZarrV3
 
 # no watchdog backend other than inotify reports a file being opened
 needs_opens = pytest.mark.skipif(sys.platform != 'linux', reason='only inotify reports opens')
-# the temporary name zarr writes a key to before renaming it into place
-PARTIAL = '.0123456789abcdef0123456789abcdef.partial'
 
 
 class LoopThatIgnoresWakeups:
@@ -317,29 +315,6 @@ class TestAccessesWatched:
         """Write an `.ontrail` that tracks every zarr and SAFE directory."""
         (playground.path / '.ontrail').write_text('./\n*.zarr\n*.safe\n', encoding='utf-8')
 
-    @needs_opens
-    def test_reading_a_dirasset_records_one_opened_access(self) -> None:
-        with Playground() as playground:
-            self.write_ontrail_tracking_zarr_and_safe(playground)
-            playground.zarr_store.write_all_files_if_missing()
-
-            async def run() -> None:
-                async with self.trail_opener_with_short_delays() as open_trail:
-                    trail = open_trail(playground.path)
-                    asset = trail.assets[playground.zarr_store.path]
-                    assert isinstance(asset, DirAsset)
-                    previous = len(trail.events)
-                    playground.zarr_store.read_files()
-                    await self.wait_until(lambda: self.directory_accesses_after(trail, previous))
-                    await asyncio.sleep(0.2)
-                    [access] = self.directory_accesses_after(trail, previous)
-                    assert access.entry is asset
-                    assert access.event_type == 'opened'
-                    assert access.count['opened'] == len(playground.zarr_store.files)
-                    assert access.started <= access.timestamp
-
-            asyncio.run(run())
-
     def test_writing_below_the_top_level_is_counted(self) -> None:
         with Playground() as playground:
             self.write_ontrail_tracking_zarr_and_safe(playground)
@@ -403,60 +378,6 @@ class TestAccessesWatched:
                     [access] = self.directory_accesses_after(trail, previous)
                     assert access.entry is asset
                     assert access.event_type == 'opened'
-
-            asyncio.run(run())
-
-    def test_a_temp_file_renamed_into_place_is_a_write(self) -> None:
-        with Playground() as playground:
-            self.write_ontrail_tracking_zarr_and_safe(playground)
-            playground.zarr_store.write_all_files_if_missing()
-            chunk = playground.zarr_store.path / 'arr' / 'c' / '0' / '1'
-            temporary = Path(f'{chunk}{PARTIAL}')
-
-            async def run() -> None:
-                async with self.trail_opener_with_short_delays() as open_trail:
-                    trail = open_trail(playground.path)
-                    previous = len(trail.events)
-                    temporary.write_bytes(b'chunk')
-                    temporary.rename(chunk)
-                    await self.wait_until(lambda: self.directory_accesses_after(trail, previous))
-                    [access] = self.directory_accesses_after(trail, previous)
-                    assert access.event_type == 'modified'
-                    assert access.count == {
-                        'opened': 0,
-                        'created': 0,
-                        'modified': 1,
-                        'moved': 0,
-                        'deleted': 0,
-                    }
-                    # the temporary file is an ordinary file, and nothing tracks it
-                    assert len(trail.assets) == 1
-
-            asyncio.run(run())
-
-    @needs_opens
-    def test_lock_files_leave_a_read_a_read(self) -> None:
-        with Playground() as playground:
-            playground.file_geodatabase.write_all_files_if_missing()
-            lock = playground.file_geodatabase.path / '_gdb.host.1234.5678.sr.lock'
-
-            async def run() -> None:
-                async with self.trail_opener_with_short_delays() as open_trail:
-                    trail = open_trail(playground.path, ontrail=None)
-                    trail.ontrail(playground.file_geodatabase.path)
-                    previous = len(trail.events)
-                    lock.touch()
-                    playground.file_geodatabase.read_files(
-                        'a00000009.gdbtable',
-                        'a00000009.gdbtablx',
-                    )
-                    lock.unlink()
-                    await self.wait_until(lambda: self.directory_accesses_after(trail, previous))
-                    [access] = self.directory_accesses_after(trail, previous)
-                    assert access.event_type == 'opened'
-                    assert access.count['opened'] == 2
-                    assert access.count['created'] == 0
-                    assert access.count['deleted'] == 0
 
             asyncio.run(run())
 

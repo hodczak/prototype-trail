@@ -252,7 +252,8 @@ class DirAsset(Asset):
     # inside, such as a temporary or lock file, is not a member
     suffix2member_pattern: ClassVar[dict[str, re.Pattern[str]]] = {
         '.zarr': compile_member_pattern(r'''
-            \d+ (\.\d+)*                             # chunk: 0, 1.2.3
+            (c\.)? \d+ (\.\d+)*                      # chunk: 0, 1.2.3, or c.1.2.3 in v3
+            | c                                      # chunk of a scalar in v3
             | zarr\.json                             # v3 metadata
             | \.z(array | attrs | group | metadata)  # v2 metadata: .zarray
         '''),
