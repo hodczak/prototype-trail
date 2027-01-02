@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from trail.asset import DirAsset
 from trail.entry import Entry, EntryCollection
-from trail.event import AddDirEvent, RemoveDirEvent
+from trail.event import OffTrailDirEvent, OnTrailDirEvent
 from trail.ontrail import Scopes
 from trail.rule import Rule
 
@@ -218,8 +218,9 @@ class Dirs(EntryCollection[Dir]):
     def refresh(self) -> None:
         """
         Bring the live Dirs in line with `.ontrail`. A directory that a rule names gets a Dir,
-        logged as an AddDirEvent. A Dir that no line names is removed and logged as a
-        RemoveDirEvent. A Dir that stays keeps its ID and takes its root and scopes from the rules.
+        logged as an OnTrailDirEvent. A Dir that no line names is removed and logged as an
+        OffTrailDirEvent. A Dir that stays keeps its ID and takes its root and scopes from the
+        rules.
         Directory assets are never Dirs.
         """
         trail = self._trail
@@ -251,9 +252,9 @@ class Dirs(EntryCollection[Dir]):
             self._add(directory)
 
     def _add(self, directory: Dir) -> None:
-        """Hold a Dir and log an AddDirEvent for it."""
+        """Hold a Dir and log an OnTrailDirEvent for it."""
         trail = self._trail
-        event = AddDirEvent(
+        event = OnTrailDirEvent(
             path=str(directory.path),
             rule=self._rule(directory.path),
         )
@@ -262,9 +263,9 @@ class Dirs(EntryCollection[Dir]):
         trail.events.append(event)
 
     def _remove(self, directory: Dir) -> None:
-        """Let go of a Dir and log a RemoveDirEvent for it."""
+        """Let go of a Dir and log an OffTrailDirEvent for it."""
         trail = self._trail
-        event = RemoveDirEvent(path=str(directory.path))
+        event = OffTrailDirEvent(path=str(directory.path))
         event.apply(trail)
         trail.events.append(event)
 

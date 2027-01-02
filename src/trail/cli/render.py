@@ -13,11 +13,11 @@ from trail.cli.node import Node
 from trail.cli.theme import EMBLEM_GLYPHS, INDENT, VERB_STYLES
 from trail.details import Detailed
 from trail.event import (
-    AddAssetEvent,
-    AddDirEvent,
     Event,
-    RemoveAssetEvent,
-    RemoveDirEvent,
+    OffTrailAssetEvent,
+    OffTrailDirEvent,
+    OnTrailAssetEvent,
+    OnTrailDirEvent,
     WatchdogEvent,
 )
 from trail.jupyter.event import JupyterEvent
@@ -264,23 +264,23 @@ class Renderer(Node):
     def verb(event: Event) -> str:
         """
         Returns the verb for an event. The verb sets the heading colour.
-        - AddAssetEvent is `tracked`, or `discovered` if a rule of `.ontrail` took the asset.
-        - RemoveAssetEvent is `untracked`.
-        - AddDirEvent is `watched`.
-        - RemoveDirEvent is `unwatched`.
+        - OnTrailAssetEvent is `ontrailed`, or `discovered` if a rule of `.ontrail` took the asset.
+        - OffTrailAssetEvent is `offtrailed`.
+        - OnTrailDirEvent is `ontrailed`.
+        - OffTrailDirEvent is `offtrailed`.
         - WatchdogEvent uses its `event_type`. This includes an access to a dirasset.
         - Any other event is named after its class.
         """
-        if isinstance(event, AddAssetEvent):
+        if isinstance(event, OnTrailAssetEvent):
             if event.rule is not None:
                 return "discovered"
-            return "tracked"
-        if isinstance(event, RemoveAssetEvent):
-            return "untracked"
-        if isinstance(event, AddDirEvent):
-            return "watched"
-        if isinstance(event, RemoveDirEvent):
-            return "unwatched"
+            return "ontrailed"
+        if isinstance(event, OffTrailAssetEvent):
+            return "offtrailed"
+        if isinstance(event, OnTrailDirEvent):
+            return "ontrailed"
+        if isinstance(event, OffTrailDirEvent):
+            return "offtrailed"
         if isinstance(event, WatchdogEvent):
             out = event.event_type or "event"
             return out

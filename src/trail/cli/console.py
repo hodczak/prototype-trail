@@ -110,7 +110,7 @@ class Console(Node):
 
         > events -2: st_size=0
         events (1 of 14)
-        13. AddAssetEvent
+        13. OnTrailAssetEvent
             id: 815694f873604da5b63cd4c65900ccf4
         """
         return Feed(self)
@@ -443,7 +443,7 @@ class Run(Node):
         """
         Print the events logged since the last drain. Returns True if there were any.
 
-        13. AddAssetEvent
+        13. OnTrailAssetEvent
             id: 815694f873604da5b63cd4c65900ccf4
             timestamp: 19:32:48.068
             path: /home/user/Downloads/asset.txt

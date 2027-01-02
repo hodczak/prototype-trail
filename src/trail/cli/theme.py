@@ -27,10 +27,8 @@ CLASSES: Final[dict[str, str]] = {
     "info": "ansibrightblack",
     "error": "ansired bold",
     "event": "ansiblue",
-    "event.tracked": "ansigreen bold",
-    "event.untracked": "ansired bold",
-    "event.watched": "ansigreen bold",
-    "event.unwatched": "ansired bold",
+    "event.ontrailed": "ansigreen bold",
+    "event.offtrailed": "ansired bold",
     "event.created": "ansigreen",
     "event.discovered": "ansigreen",
     "event.modified": "ansiyellow",
@@ -58,10 +56,8 @@ STYLE: Final = Style.from_dict(CLASSES)
 
 # the style of a record heading, keyed by the verb from `Renderer.verb`
 VERB_STYLES: Final[dict[str, str]] = {
-    "tracked": "class:event.tracked",
-    "untracked": "class:event.untracked",
-    "watched": "class:event.watched",
-    "unwatched": "class:event.unwatched",
+    "ontrailed": "class:event.ontrailed",
+    "offtrailed": "class:event.offtrailed",
     "created": "class:event.created",
     "discovered": "class:event.discovered",
     "modified": "class:event.modified",

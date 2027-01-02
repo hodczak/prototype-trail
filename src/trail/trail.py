@@ -227,12 +227,12 @@ class Trail(Node):
 
         >>> self.events.select[1:3]
         Events (2)
-            0. AddDirEvent
+            0. OnTrailDirEvent
                 id: 55d70cabf19f44b286114704794b1805
                 timestamp: 02:48:26.945
                 path: /tmp/tmpp_bl05lq/data
                 rule: data/*.png
-            1. AddAssetEvent
+            1. OnTrailAssetEvent
                 id: f9b785f599e641ad8781eb615898eeef
                 timestamp: 02:48:26.945
                 path: /tmp/tmpp_bl05lq/new.csv

@@ -13,7 +13,7 @@ import pytest
 from trail import Trail
 from trail.asset import Asset, DirAsset
 from trail.dir import Dir
-from trail.event import AddDirEvent, Event, RemoveDirEvent, WatchdogEvent
+from trail.event import Event, OffTrailDirEvent, OnTrailDirEvent, WatchdogEvent
 
 
 class TestDirs:
@@ -37,15 +37,15 @@ class TestDirs:
         return [
             (type(event).__name__, Path(event.path).name)
             for event in events
-            if isinstance(event, (AddDirEvent, RemoveDirEvent))
+            if isinstance(event, (OnTrailDirEvent, OffTrailDirEvent))
         ]
 
     def test_a_dir_keeps_its_id_across_a_reload(self) -> None:
         with self.project_with_data_and_raw_folders() as root:
             trail = Trail(root)
             assert self.dir_records_as_class_and_name(list(trail.events)) == [
-                ('AddDirEvent', root.name),
-                ('AddDirEvent', 'data'),
+                ('OnTrailDirEvent', root.name),
+                ('OnTrailDirEvent', 'data'),
             ]
             ids = trail.dirs.ids.copy()
             reloaded = Trail(root)
@@ -58,14 +58,14 @@ class TestDirs:
         with self.project_with_data_and_raw_folders() as root:
             trail = Trail(root)
             assert trail.ontrail.add('raw') == ['raw/']
-            addition: AddDirEvent = trail.events.select[-1]
-            assert isinstance(addition, AddDirEvent)
+            addition: OnTrailDirEvent = trail.events.select[-1]
+            assert isinstance(addition, OnTrailDirEvent)
             assert addition.entry is trail.dirs[root / 'raw']
             assert addition.rule == 'raw/'
             first = addition.entry.id
             trail.ontrail.remove('raw/')
-            removal: RemoveDirEvent = trail.events.select[-1]
-            assert isinstance(removal, RemoveDirEvent)
+            removal: OffTrailDirEvent = trail.events.select[-1]
+            assert isinstance(removal, OffTrailDirEvent)
             assert removal.entry is addition.entry
             assert root / 'raw' not in trail.dirs
             # added again, it is a new Dir, as an offtrailed file tracked again is a new asset
@@ -87,8 +87,8 @@ class TestDirs:
         with self.project_with_data_and_raw_folders() as root:
             trail = Trail(root)
             trail.ontrail.add('raw/*.tif')
-            addition: AddDirEvent = trail.events.select[-1]
-            assert isinstance(addition, AddDirEvent)
+            addition: OnTrailDirEvent = trail.events.select[-1]
+            assert isinstance(addition, OnTrailDirEvent)
             assert addition.rule == 'raw/*.tif'
             assert not trail.dirs[root / 'raw'].root
 
@@ -101,8 +101,8 @@ class TestDirs:
             edited = Trail(root)
             # a rename by hand is not guessed at: one Dir goes and another comes
             assert self.dir_records_as_class_and_name(edited.events.select[count:]) == [
-                ('RemoveDirEvent', 'data'),
-                ('AddDirEvent', 'raw'),
+                ('OffTrailDirEvent', 'data'),
+                ('OnTrailDirEvent', 'raw'),
             ]
             assert root / 'data' not in edited.dirs
             assert edited.dirs[root / 'raw'].id != data
@@ -113,8 +113,8 @@ class TestDirs:
             ids = trail.dirs.ids.copy()
             trail.clear()
             assert self.dir_records_as_class_and_name(list(trail.events)) == [
-                ('AddDirEvent', root.name),
-                ('AddDirEvent', 'data'),
+                ('OnTrailDirEvent', root.name),
+                ('OnTrailDirEvent', 'data'),
             ]
             assert Trail(root).dirs.ids == ids
 
@@ -128,8 +128,8 @@ class TestDirs:
             assert table.is_directory
             assert root / 'data' / 'a.csv' not in trail.assets
             assert root / 'data' not in trail.dirs
-            removal: RemoveDirEvent = trail.events.select[-1]
-            assert isinstance(removal, RemoveDirEvent)
+            removal: OffTrailDirEvent = trail.events.select[-1]
+            assert isinstance(removal, OffTrailDirEvent)
             assert removal.entry is data
             assert "'data/' names a directory asset" in trail.ontrail.warnings[0]
             # offtrailed, the line in .ontrail makes it a Dir again, under a new ID

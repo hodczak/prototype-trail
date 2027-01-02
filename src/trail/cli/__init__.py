@@ -120,7 +120,7 @@ def run_subcommand(
                         display = path.relative_to(root)
                     else:
                         display = path
-                    print(f"tracked: {display}")
+                    print(f"ontrailed: {display}")
                 except (OSError, ValueError) as error:
                     if path.is_relative_to(root):
                         display = path.relative_to(root)
@@ -159,7 +159,7 @@ def run_subcommand(
                     display = path.relative_to(root)
                 else:
                     display = path
-                print(f"untracked: {display}")
+                print(f"offtrailed: {display}")
     return 0
 
 

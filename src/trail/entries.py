@@ -26,7 +26,7 @@ class Entries(Node):
     def __init__(self, parent: Trail | None = None) -> None:
         Node.__init__(self, parent)
         # the paths removed with `OffTrail.__call__`. A scan does not pick them up again
-        self.untracked: set[Path] = set()
+        self.offtrailed: set[Path] = set()
 
     @overload
     def __getitem__(self, key: EntryKey) -> Entry: ...
@@ -134,7 +134,7 @@ class Entries(Node):
         It is False for these, even if `.ontrail` takes them:
 
         - A path Trail already tracks.
-        - A path in `untracked`.
+        - A path in `offtrailed`.
         - Trail metadata.
         - A path `.offtrail` ignores.
         - A path that is part of a dirasset.
@@ -145,7 +145,7 @@ class Entries(Node):
         assets = trail.assets
         if (
             path in assets.path2entry
-            or path in self.untracked
+            or path in self.offtrailed
             or self.is_metadata(path)
             or not trail.dirs.tracks(path)
             or assets.is_child(path)
@@ -162,7 +162,7 @@ class Entries(Node):
 
     def is_walkable(self, path: Path) -> bool:
         """
-        Whether a walk enters a directory. Symlinks, Trail metadata, paths in `untracked` and
+        Whether a walk enters a directory. Symlinks, Trail metadata, paths in `offtrailed` and
         directory assets are never entered. A directory `.offtrail` ignores, such as `.git`, is
         entered only if a Dir sits at or below it.
 
@@ -174,7 +174,7 @@ class Entries(Node):
         if (
             path.is_symlink()
             or self.is_metadata(path)
-            or path in self.untracked
+            or path in self.offtrailed
             or DirAsset.is_match(path)
         ):
             return False

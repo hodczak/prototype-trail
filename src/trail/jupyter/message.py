@@ -212,7 +212,7 @@ class Message(Detailed):
         if asset is not None:
             self.path = str(asset.path)
         if (
-                path in trail.entries.untracked
+                path in trail.entries.offtrailed
                 or trail.entries.is_metadata(path)
                 or (
                         asset is None

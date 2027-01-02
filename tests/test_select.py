@@ -10,7 +10,7 @@ import pytest
 
 from trail import Trail
 from trail.asset import Asset
-from trail.event import AddAssetEvent, Events
+from trail.event import Events, OnTrailAssetEvent
 
 
 class TestSelect:
@@ -73,7 +73,7 @@ class TestSelect:
     def test_every_term_names_its_field(self) -> None:
         with self.trail_with_timed_events() as (trail, root):
             events = trail.events
-            event: AddAssetEvent = events.select[1]
+            event: OnTrailAssetEvent = events.select[1]
             first: Asset = events.select[0].entry
             assert self.positions_in_log(trail, events.select(f"id={event.id}")) == [1]
             # the asset is held by reference, and compares by its id
@@ -186,9 +186,10 @@ class TestSelect:
     def test_cls_holds_for_the_class_and_its_bases(self) -> None:
         with self.trail_with_timed_events() as (trail, _):
             events = trail.events
-            assert self.positions_in_log(trail, events.select("cls=AddAssetEvent")) == [0, 1, 2, 4]
-            assert self.positions_in_log(trail, events.select("cls=RemoveAssetEvent")) == [3]
-            assert self.positions_in_log(trail, events.select("cls!=AddAssetEvent")) == [3]
+            additions = events.select("cls=OnTrailAssetEvent")
+            assert self.positions_in_log(trail, additions) == [0, 1, 2, 4]
+            assert self.positions_in_log(trail, events.select("cls=OffTrailAssetEvent")) == [3]
+            assert self.positions_in_log(trail, events.select("cls!=OnTrailAssetEvent")) == [3]
             # as isinstance would, rather than the exact class
             assert self.positions_in_log(trail, events.select("cls=Event")) == [0, 1, 2, 3, 4]
             assert not trail.assets.select("cls=Dir")

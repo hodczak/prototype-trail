@@ -370,7 +370,7 @@ class Assets(EntryCollection[Asset]):
         after anything new is tracked, so a new dirasset is watched and its root is handed to the
         handler.
         """
-        from trail.event import AddAssetEvent
+        from trail.event import OnTrailAssetEvent
 
         trail = self._trail
         assets = trail.assets
@@ -396,7 +396,7 @@ class Assets(EntryCollection[Asset]):
                 fresh = made[path]
                 if isinstance(fresh, DirAsset):
                     assets._absorb(fresh)
-                event = AddAssetEvent(path=str(path), rule=rule)
+                event = OnTrailAssetEvent(path=str(path), rule=rule)
                 asset = event.apply(trail)
                 trail.events.append(event)
                 # a directory asset is never a Dir, so a Dir at its path goes
