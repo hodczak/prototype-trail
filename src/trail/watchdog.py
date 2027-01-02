@@ -34,7 +34,7 @@ from watchdog.observers import Observer
 
 from trail import fmt
 from trail.asset import DirAsset
-from trail.event import OPS, DirectoryAccessEvent, WatchdogEvent
+from trail.event import OPS, DirAssetAccessEvent, WatchdogEvent
 from trail.node import Node
 from trail.offtrail import decide as offtrail_decision
 from trail.session import Session
@@ -253,7 +253,7 @@ class Access:
         self.seen = seen
         self.count[op] += 1
 
-    def to_event(self, asset: DirAsset) -> DirectoryAccessEvent:
+    def to_event(self, asset: DirAsset) -> DirAssetAccessEvent:
         """
         Returns the event that logs the access, for the dirasset at its current path. An access with
         only opens is `opened`. Any other access is `modified`.
@@ -267,7 +267,7 @@ class Access:
             event_type = 'opened'
         else:
             event_type = 'modified'
-        event = DirectoryAccessEvent(
+        event = DirAssetAccessEvent(
             src_path=str(asset.path),
             event_type=event_type,
             timestamp=datetime.fromtimestamp(self.ended, UTC),
@@ -968,9 +968,9 @@ class WatchdogSession(Session):
             self.reconcile()
         return stopped
 
-    def record(self, access: Access) -> DirectoryAccessEvent | None:
+    def record(self, access: Access) -> DirAssetAccessEvent | None:
         """
-        Log a closed access as one DirectoryAccessEvent. The access of a dirasset no longer
+        Log a closed access as one DirAssetAccessEvent. The access of a dirasset no longer
         tracked is dropped.
         """
         trail = self._trail

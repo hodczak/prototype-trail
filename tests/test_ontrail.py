@@ -67,10 +67,10 @@ class TestOnTrail:
             assert trail.assets[path] is asset
             assert trail.events.select[-1].rule is None
             assert offtrail(path) is asset
-            assert path in trail.entries.untracked
+            assert path in trail.entries.offtrailed
             assert path not in Trail(root).assets
             assert ontrail(path).path == path
-            assert path not in trail.entries.untracked
+            assert path not in trail.entries.offtrailed
             assert trail.ontrail is ontrail
             assert trail.offtrail is offtrail
             assert list(ontrail) == ['./', '*.csv']

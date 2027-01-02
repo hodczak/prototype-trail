@@ -14,12 +14,12 @@ from trail import Trail
 from trail.asset import Asset, DirAsset
 from trail.checkpoint import Checkpoint
 from trail.event import (
-    AddAssetEvent,
-    AddDirEvent,
-    DirectoryAccessEvent,
+    DirAssetAccessEvent,
     Event,
-    RemoveAssetEvent,
-    RemoveDirEvent,
+    OffTrailAssetEvent,
+    OffTrailDirEvent,
+    OnTrailAssetEvent,
+    OnTrailDirEvent,
     WatchdogEvent,
 )
 
@@ -78,8 +78,8 @@ class TestTrail:
                 csv = root / "dataset.csv"
                 trail = Trail()
                 entry: Asset = trail.ontrail(csv)
-                addition: AddAssetEvent = trail.events.select[0]
-                assert isinstance(addition, AddAssetEvent)
+                addition: OnTrailAssetEvent = trail.events.select[0]
+                assert isinstance(addition, OnTrailAssetEvent)
                 assert addition.entry is entry
                 assert trail.watchdog.session.observer.is_alive()
                 previous = len(trail.events)
@@ -305,8 +305,8 @@ class TestTrail:
                 await trail.watchdog.session.stop()
                 restored = Trail(root)
                 assert csv not in restored.assets
-                removal: RemoveAssetEvent = restored.events.select[-1]
-                assert isinstance(removal, RemoveAssetEvent)
+                removal: OffTrailAssetEvent = restored.events.select[-1]
+                assert isinstance(removal, OffTrailAssetEvent)
                 assert removal.entry.id == entry.id
                 previous = len(restored.events)
 
@@ -338,15 +338,15 @@ class TestTrail:
             assert root / 'dataset.csv' in trail.assets
             # the project directory is a Dir, not an asset, and it is the first thing logged
             assert root not in trail.assets
-            addition: AddDirEvent = trail.events.select[0]
-            assert isinstance(addition, AddDirEvent)
+            addition: OnTrailDirEvent = trail.events.select[0]
+            assert isinstance(addition, OnTrailDirEvent)
             assert addition.entry is trail.dirs[root]
             assert addition.rule == './'
             # removing it is logged, and is not retroactive
             with pytest.warns(UserWarning, match="leaves 1 asset tracked; offtrail removes it"):
                 assert trail.ontrail.remove('./') == ['./']
-            removal: RemoveDirEvent = trail.events.select[-1]
-            assert isinstance(removal, RemoveDirEvent)
+            removal: OffTrailDirEvent = trail.events.select[-1]
+            assert isinstance(removal, OffTrailDirEvent)
             assert removal.entry is addition.entry
             assert root / 'dataset.csv' in trail.assets
             reloaded = Trail(root)
@@ -409,12 +409,12 @@ class TestTrail:
 
             restored = Trail(root)
             # the first event adds the project directory's Dir
-            addition: AddAssetEvent = restored.events.select[1]
-            removal: RemoveAssetEvent = restored.events.select[2]
-            readdition: AddAssetEvent = restored.events.select[3]
-            assert isinstance(addition, AddAssetEvent)
-            assert isinstance(removal, RemoveAssetEvent)
-            assert isinstance(readdition, AddAssetEvent)
+            addition: OnTrailAssetEvent = restored.events.select[1]
+            removal: OffTrailAssetEvent = restored.events.select[2]
+            readdition: OnTrailAssetEvent = restored.events.select[3]
+            assert isinstance(addition, OnTrailAssetEvent)
+            assert isinstance(removal, OffTrailAssetEvent)
+            assert isinstance(readdition, OnTrailAssetEvent)
             # the first was taken by the general preset, the second tracked by hand
             assert addition.rule == '*.csv'
             assert readdition.rule is None
@@ -465,13 +465,13 @@ class TestTrail:
             positions = trail.events.select
             assert self.collection_as_list(positions[:]) == []
             trail.ontrail(csv)
-            first: AddAssetEvent = positions[-1]
+            first: OnTrailAssetEvent = positions[-1]
             trail.ontrail(other_csv)
-            second: AddAssetEvent = positions[-1]
+            second: OnTrailAssetEvent = positions[-1]
             trail.offtrail(csv)
-            third: RemoveAssetEvent = positions[-1]
+            third: OffTrailAssetEvent = positions[-1]
             trail.ontrail(csv)
-            fourth: AddAssetEvent = positions[-1]
+            fourth: OnTrailAssetEvent = positions[-1]
 
             assert positions[0] is first
             assert positions[-1] is fourth
@@ -484,13 +484,13 @@ class TestTrail:
             assert len(positions[:]) == len(trail.events)
             assert trail.events.ids == [first.id, second.id, third.id, fourth.id]
             assert trail.events[first.id] is positions[0]
-            assert isinstance(third, RemoveAssetEvent)
+            assert isinstance(third, OffTrailAssetEvent)
 
             trail.ontrail(csv)
             assert self.collection_as_list(positions[:]) == [first, second, third, fourth]
             trail.offtrail(other_csv)
             assert len(positions[:]) == 5
-            assert isinstance(positions[-1], RemoveAssetEvent)
+            assert isinstance(positions[-1], OffTrailAssetEvent)
             assert positions[-1].entry is second.entry
             assert trail.events.ids[-1] == positions[-1].id
 
@@ -686,7 +686,7 @@ class TestTrail:
             assert trail.assets[path] is asset
             assert self.collection_as_list(trail.assets) == [asset]
             assert trail.assets.get(directory.id) is None
-            assert path not in trail.entries.untracked
+            assert path not in trail.entries.offtrailed
             assert list(trail.events) == events
 
     def test_discovered_assets_survive_reload(self) -> None:
@@ -718,7 +718,7 @@ class TestTrail:
                 rules = [
                     event.rule
                     for event in trail.events
-                    if isinstance(event, AddAssetEvent)
+                    if isinstance(event, OnTrailAssetEvent)
                 ]
                 assert rules == ['*.tsv', '*.tsv']
                 nested.unlink()
@@ -787,7 +787,7 @@ class TestTrail:
             # without rules, the asset's event is the only one
             trail = Trail(root, ontrail=None)
             entry: Asset = trail.ontrail(csv)
-            event: AddAssetEvent = trail.events.select[0]
+            event: OnTrailAssetEvent = trail.events.select[0]
             legacy_metadata = {'id': int(trail.id, 16)}
             trail.json.path.write_text(json.dumps(legacy_metadata), encoding='utf-8')
             legacy_event = event.to_record()
@@ -940,7 +940,7 @@ class TestTrail:
                 assert asset.fingerprint[:2] == (2, 5)
                 # its inside is never walked, whatever the rules say
                 assert cube / 'zarr.json' not in trail.assets
-                addition: AddAssetEvent = trail.events.select[1]
+                addition: OnTrailAssetEvent = trail.events.select[1]
                 assert addition.rule == '*.zarr'
                 assert addition.st_size == 5
                 # the project's recursive watch sees inside it
@@ -960,7 +960,7 @@ class TestTrail:
                 await trail.watchdog.session.stop()
                 # the writes inside are recorded as one access to the container, not file by file
                 [access] = self.collection_as_list(trail.events.select[previous:])
-                assert isinstance(access, DirectoryAccessEvent)
+                assert isinstance(access, DirAssetAccessEvent)
                 assert access.entry is asset
                 assert access.src_path == str(cube)
                 assert access.event_type == 'modified'
